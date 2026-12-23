@@ -1,0 +1,62 @@
+# GitRisk AI
+
+GitRisk AI shows what a pull request could affect before you merge it. It connects to GitHub, traces the code that depends on a change, scores the risk, finds similar past incidents and suggests which tests to run. Every finding links to its evidence.
+
+It supports Python and TypeScript. It advises and never blocks a merge.
+
+![Risk report for a pull request](docs/images/detail.png)
+
+## Try it locally
+
+You need Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/) and Node 24. No Docker, API key or GitHub App is needed.
+
+```bash
+uv sync
+uv run alembic upgrade head
+uv run python -m backend.app.cli seed-demo        # prints the sign-in details
+uv run uvicorn backend.app.main:app --port 8000
+```
+
+In a second terminal:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open http://localhost:5173. The demo organization, its incidents and its deployments are simulated.
+
+To analyze a real public pull request without publishing anything to GitHub:
+
+```bash
+uv run python -m backend.app.cli analyze-public encode/httpx 3139
+```
+
+To connect your own repositories, follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+## What to know about the risk score
+
+- The headline score comes from **fixed rules**. It is not a probability.
+- The machine learning model was trained on **simulated** deployments. It appears next to the score for comparison. On the simulated test set it reaches a PR-AUC of 0.174, against 0.165 for the rules and 0.083 for random ranking. The difference from the rules is within the margin of error.
+- To get a useful model, record real deployments and incidents, then train on them. See [docs/ML_DESIGN.md](docs/ML_DESIGN.md).
+
+## Limitations
+
+- Calls made through reflection, configuration or another repository are not visible.
+- Test coverage reports are not read yet.
+- Incident search matches words by default. Set an embedding provider to match meaning.
+
+## Tests
+
+```bash
+uv run ruff check .
+uv run pytest
+cd frontend && npm run build
+```
+
+By default the tests use SQLite. Set `TEST_DATABASE_URL`, and `TEST_GRAPH_BACKEND=neo4j` with `NEO4J_PASSWORD`, to run them on the production stores. The tests delete all organizations in that database, so never point them at real data.
+
+## Documentation
+
+[Technical design](docs/TECHNICAL_DESIGN.md) · [Architecture](docs/ARCHITECTURE.md) · [Database](docs/DATABASE_DESIGN.md) · [API](docs/API_DESIGN.md) · [Machine learning](docs/ML_DESIGN.md) · [Security](docs/SECURITY.md) · [Deployment](docs/DEPLOYMENT.md) · [Requirements status](docs/PRD.md)

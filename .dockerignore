@@ -1,0 +1,11 @@
+.git
+.env
+.venv
+.cache
+.tools
+**/node_modules
+**/dist
+**/__pycache__
+*.db*
+mlartifacts
+*.pem

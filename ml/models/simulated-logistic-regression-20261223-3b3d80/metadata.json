@@ -1,0 +1,396 @@
+{
+  "version": "simulated-logistic-regression-20261223-3b3d80",
+  "algorithm": "logistic_regression",
+  "created_at": "2026-12-23T04:39:25+00:00",
+  "data_source": "simulated",
+  "is_synthetic": true,
+  "data_sha256": "3b3d805ac84f9539a7250767a8a6d91c2f559db930b3ee6205609ee8fbe8b08a",
+  "feature_version": "features-v1",
+  "features": {
+    "files_changed": "Files changed",
+    "lines_changed": "Lines added and deleted",
+    "max_complexity": "Highest complexity among changed functions",
+    "dependency_count": "Components that depend on the change",
+    "criticality": "Criticality of the affected components (0-1)",
+    "historical_failure_rate": "Past failure rate of deployments touching these components",
+    "test_coverage": "Coverage of the changed files (0-1)",
+    "change_frequency": "Commits to the changed files in the last 90 days"
+  },
+  "target": "regression_within_7d",
+  "target_definition": "1 when a deployment containing the change is linked to a production incident or rollback that started within 7 days after that deployment, otherwise 0. Only deployments older than 7 days are labelled. Reverted commits and failed CI runs are not failures by themselves.",
+  "split": {
+    "train": {
+      "rows": 3531,
+      "positives": 312,
+      "from": "2025-01-01",
+      "to": "2025-11-17"
+    },
+    "validation": {
+      "rows": 1133,
+      "positives": 88,
+      "from": "2025-11-24",
+      "to": "2026-03-05"
+    },
+    "test": {
+      "rows": 1200,
+      "positives": 100,
+      "from": "2026-03-12",
+      "to": "2026-06-24"
+    }
+  },
+  "levels": {
+    "high": 0.166,
+    "medium": 0.0884
+  },
+  "results": {
+    "logistic_regression": {
+      "validation_pr_auc": 0.2147,
+      "test": {
+        "pr_auc": 0.1741,
+        "pr_auc_low": 0.1263,
+        "pr_auc_high": 0.2534,
+        "roc_auc": 0.6658,
+        "precision": 0.2299,
+        "recall": 0.2,
+        "f1": 0.2139,
+        "threshold": 0.166,
+        "brier": 0.0741,
+        "ece": 0.0159,
+        "reliability": [
+          {
+            "predicted": 0.0143,
+            "observed": 0.025,
+            "count": 120
+          },
+          {
+            "predicted": 0.0236,
+            "observed": 0.0333,
+            "count": 120
+          },
+          {
+            "predicted": 0.0304,
+            "observed": 0.0333,
+            "count": 120
+          },
+          {
+            "predicted": 0.0387,
+            "observed": 0.075,
+            "count": 120
+          },
+          {
+            "predicted": 0.0485,
+            "observed": 0.0667,
+            "count": 120
+          },
+          {
+            "predicted": 0.059,
+            "observed": 0.1,
+            "count": 120
+          },
+          {
+            "predicted": 0.0745,
+            "observed": 0.0833,
+            "count": 120
+          },
+          {
+            "predicted": 0.0944,
+            "observed": 0.1,
+            "count": 120
+          },
+          {
+            "predicted": 0.124,
+            "observed": 0.1,
+            "count": 120
+          },
+          {
+            "predicted": 0.218,
+            "observed": 0.2167,
+            "count": 120
+          }
+        ]
+      }
+    },
+    "xgboost": {
+      "validation_pr_auc": 0.1998,
+      "test": {
+        "pr_auc": 0.154,
+        "pr_auc_low": 0.1069,
+        "pr_auc_high": 0.2247,
+        "roc_auc": 0.6345,
+        "precision": 0.142,
+        "recall": 0.23,
+        "f1": 0.1756,
+        "threshold": 0.1315,
+        "brier": 0.0752,
+        "ece": 0.0226,
+        "reliability": [
+          {
+            "predicted": 0.0156,
+            "observed": 0.0417,
+            "count": 120
+          },
+          {
+            "predicted": 0.0264,
+            "observed": 0.025,
+            "count": 120
+          },
+          {
+            "predicted": 0.0341,
+            "observed": 0.0667,
+            "count": 120
+          },
+          {
+            "predicted": 0.0416,
+            "observed": 0.05,
+            "count": 120
+          },
+          {
+            "predicted": 0.0501,
+            "observed": 0.075,
+            "count": 120
+          },
+          {
+            "predicted": 0.0615,
+            "observed": 0.1083,
+            "count": 120
+          },
+          {
+            "predicted": 0.0771,
+            "observed": 0.0833,
+            "count": 120
+          },
+          {
+            "predicted": 0.0959,
+            "observed": 0.1167,
+            "count": 120
+          },
+          {
+            "predicted": 0.1256,
+            "observed": 0.1,
+            "count": 120
+          },
+          {
+            "predicted": 0.1997,
+            "observed": 0.1667,
+            "count": 120
+          }
+        ]
+      }
+    },
+    "heuristic": {
+      "validation_pr_auc": 0.182,
+      "test": {
+        "pr_auc": 0.1652,
+        "pr_auc_low": 0.1217,
+        "pr_auc_high": 0.2309,
+        "roc_auc": 0.6649,
+        "precision": 0.1818,
+        "recall": 0.26,
+        "f1": 0.214,
+        "threshold": 0.609
+      }
+    }
+  },
+  "test_base_rate": 0.0833,
+  "importance": {
+    "criticality": 0.3138,
+    "lines_changed": 0.2827,
+    "dependency_count": 0.2307,
+    "test_coverage": 0.1904,
+    "max_complexity": 0.1592,
+    "change_frequency": 0.1041,
+    "historical_failure_rate": 0.0571,
+    "files_changed": 0.0392
+  },
+  "reference": {
+    "files_changed": {
+      "edges": [
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+        5.0,
+        6.0,
+        8.0
+      ],
+      "fractions": [
+        0.0,
+        0.21807,
+        0.18805,
+        0.15973,
+        0.11725,
+        0.08185,
+        0.10818,
+        0.12688
+      ]
+    },
+    "lines_changed": {
+      "edges": [
+        11.0,
+        18.0,
+        27.0,
+        37.0,
+        48.0,
+        69.0,
+        96.0,
+        141.0,
+        227.0
+      ],
+      "fractions": [
+        0.09827,
+        0.09487,
+        0.10677,
+        0.09771,
+        0.09771,
+        0.1045,
+        0.09997,
+        0.09997,
+        0.09884,
+        0.10139
+      ]
+    },
+    "max_complexity": {
+      "edges": [
+        2.0,
+        3.0,
+        4.0,
+        5.0,
+        6.0,
+        7.0,
+        8.0
+      ],
+      "fractions": [
+        0.02152,
+        0.08298,
+        0.15576,
+        0.17559,
+        0.16879,
+        0.14585,
+        0.09487,
+        0.15463
+      ]
+    },
+    "dependency_count": {
+      "edges": [
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+        5.0,
+        6.0
+      ],
+      "fractions": [
+        0.04361,
+        0.2243,
+        0.16483,
+        0.1957,
+        0.08524,
+        0.11838,
+        0.16794
+      ]
+    },
+    "criticality": {
+      "edges": [
+        0.1,
+        0.25,
+        0.31,
+        0.35,
+        0.36,
+        0.37,
+        0.43,
+        0.52,
+        0.54
+      ],
+      "fractions": [
+        0.08524,
+        0.11215,
+        0.10139,
+        0.09063,
+        0.01161,
+        0.13481,
+        0.13537,
+        0.06939,
+        0.13027,
+        0.12914
+      ]
+    },
+    "historical_failure_rate": {
+      "edges": [
+        0.0156,
+        0.0329,
+        0.0484,
+        0.0612,
+        0.067,
+        0.09,
+        0.116,
+        0.1256,
+        0.1818
+      ],
+      "fractions": [
+        0.10003,
+        0.10003,
+        0.09878,
+        0.10097,
+        0.09847,
+        0.10159,
+        0.10003,
+        0.09878,
+        0.09972,
+        0.10159
+      ]
+    },
+    "test_coverage": {
+      "edges": [
+        0.5,
+        0.592,
+        0.651,
+        0.7002,
+        0.741,
+        0.783,
+        0.825,
+        0.874,
+        0.9342
+      ],
+      "fractions": [
+        0.09958,
+        0.09863,
+        0.10005,
+        0.10193,
+        0.09958,
+        0.0991,
+        0.09722,
+        0.10146,
+        0.10241,
+        0.10005
+      ]
+    },
+    "change_frequency": {
+      "edges": [
+        5.0,
+        11.0,
+        16.0,
+        23.0,
+        29.0,
+        40.0,
+        64.0,
+        95.0,
+        128.0
+      ],
+      "fractions": [
+        0.09091,
+        0.10054,
+        0.10507,
+        0.09657,
+        0.10054,
+        0.10507,
+        0.1011,
+        0.09827,
+        0.09601,
+        0.10592
+      ]
+    }
+  },
+  "limitations": [
+    "Trained on simulated outcomes. The metrics show the pipeline works and do not estimate performance on real deployments."
+  ]
+}
