@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ssl
 from functools import lru_cache
 from typing import Protocol
 
+import certifi
 from sqlalchemy import delete, select
 
 from backend.app.core.config import get_settings
@@ -70,7 +72,13 @@ class Neo4jGraphStore:
     def __init__(self, uri: str, user: str, password: str):
         from neo4j import GraphDatabase
 
-        self._driver = GraphDatabase.driver(uri, auth=(user, password))
+        options = {}
+        if "+s://" in uri:
+            # Windows can lack a public root until something else installs it, so add certifi's list to the system's.
+            uri = uri.replace("+s://", "://", 1)
+            options["ssl_context"] = ssl.create_default_context()
+            options["ssl_context"].load_verify_locations(certifi.where())
+        self._driver = GraphDatabase.driver(uri, auth=(user, password), **options)
         self._driver.execute_query("CREATE CONSTRAINT code_key IF NOT EXISTS FOR (n:Code) REQUIRE n.key IS UNIQUE")
         self._driver.execute_query("CREATE INDEX code_scope IF NOT EXISTS FOR (n:Code) ON (n.scope)")
 
