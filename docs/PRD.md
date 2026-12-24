@@ -10,11 +10,11 @@ Tracks the client's requirements (version 1.0) against the code. "Tested" means 
 | FR-004 ML risk | Built, tested | Simulated outcomes only, so rules set the headline risk |
 | FR-005 Incident intelligence | Built, tested on pgvector | Default search matches words, not meaning |
 | FR-006 AI investigation | Built, tested with a fake LLM | Not yet run against a live provider |
-| FR-007 Dashboard | Built, checked in a browser | No automated browser tests |
-| Test coverage input | Not built | Needs a coverage source |
+| FR-007 Dashboard | Built, tested in a browser | |
+| Test coverage input | Built, tested | CI uploads LCOV reports |
 | Docker, CI | Written | Not yet run |
 | Cloud deployment | Documented | Needs a GCP project |
-| Demo video | Not made | |
+| Demo video | Recorded: [demo.webm](demo.webm) | Uses simulated data and a simulated GitHub |
 
 ## Acceptance scenarios (PRD section 9)
 

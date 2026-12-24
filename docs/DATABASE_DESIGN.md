@@ -13,6 +13,7 @@ erDiagram
   repositories ||--o{ pull_requests : contains
   pull_requests ||--o{ analyses : "one per commit and run"
   repositories ||--o{ graph_snapshots : "one per commit"
+  repositories ||--o{ coverage_reports : "one per commit"
   repositories ||--o{ deployments : releases
   deployments ||--o{ incidents : causes
   organizations ||--o{ audit_events : records

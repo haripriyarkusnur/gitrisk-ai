@@ -17,7 +17,7 @@ Defined once in `ml/features/definitions.py` and used by training and serving.
 | `dependency_count` | Components that depend on the change |
 | `criticality` | Highest weight among affected components, from the repository's critical paths |
 | `historical_failure_rate` | Needs 5 deployments whose 7-day window has closed, otherwise missing |
-| `test_coverage` | Always missing today: no coverage source is connected |
+| `test_coverage` | Line coverage of the changed files, from CI uploads. Prefers the head commit, then the base commit, otherwise missing |
 | `change_frequency` | Commits to the changed files in 90 days (first 10 files) |
 
 Missing values stay missing. Logistic regression gets missing-value indicators, and XGBoost handles them natively.
@@ -44,6 +44,8 @@ Missing values stay missing. Logistic regression gets missing-value indicators, 
 | XGBoost | 0.154 (0.107 to 0.225) | 0.14 | 0.23 | 0.18 | 0.023 |
 
 All three beat random ranking. Their intervals overlap, so this test does not show that any one is better.
+
+The rules also use signals that the simulated data does not contain: removed code that still has callers, changed code no test reaches, and uncovered lines. The table leaves those out.
 
 ## Explanations, versions and drift
 

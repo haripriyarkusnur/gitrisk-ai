@@ -102,7 +102,7 @@ def _analyze(db: Session, client: GitHubClient | None, analysis: Analysis) -> No
     )
     changes = analyze_changes(contents.files)
     impact = analyze_impact({path: parse(path, text) for path, text in contents.snapshot.items()}, changes)
-    risk, risk_limitations = assess_risk(db, repository, changes, impact, contents.change_frequency)
+    risk, risk_limitations = assess_risk(db, analysis, changes, impact, contents.change_frequency)
     languages = {f.language for f in (*changes.head_files.values(), *changes.base_files.values())}
 
     report = investigate(

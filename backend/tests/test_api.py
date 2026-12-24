@@ -13,6 +13,7 @@ from sqlalchemy import delete, func, select
 
 from backend.app.api import analysis as analysis_api
 from backend.app.api import auth, webhooks
+from backend.app.api import coverage as coverage_api
 from backend.app.core.config import ROOT, Settings, get_settings
 from backend.app.core.db import new_session
 from backend.app.core.security import hash_password, sign
@@ -58,7 +59,7 @@ class World:
             db.add(repository)
             db.commit()
             self.acme, self.rival, self.repository = acme.id, rival.id, repository.id
-        for module in (webhooks, analysis_api):
+        for module in (webhooks, analysis_api, coverage_api):
             monkeypatch.setattr(module, "enqueue", self.queue.append)
         GitHubClient._tokens.clear()
         transport = httpx.MockTransport(self.github)
@@ -110,7 +111,7 @@ def test_new_pull_request_is_analyzed_and_published(world):
     [check] = world.github.checks.values()
     assert check["head_sha"] == "a" * 40 and check["status"] == "completed" and check["conclusion"] == "neutral"
     assert check["details_url"] == f"https://app.example/pull-requests/{a.pull_request_id}?analysis={a.id}"
-    assert "a" * 12 in check["output"]["summary"] and "heuristic-v1" in check["output"]["summary"]
+    assert "a" * 12 in check["output"]["summary"] and "heuristic-v2" in check["output"]["summary"]
     assert world.github.comments == {}  # comments are opt-in
 
 
@@ -449,3 +450,59 @@ def test_observed_export_uses_only_features_known_before_release(world):
     frame = export(world.acme)
     # Dropped: released before analysis, window still open, simulated. A regression after 9 days is outside the window.
     assert frame["regression_within_7d"].tolist() == [1, 0] and set(frame.data_source) == {"observed"}
+
+
+def lcov(path, covered, total):
+    return f"SF:{path}\n" + "".join(f"DA:{n},{int(n <= covered)}\n" for n in range(1, total + 1)) + "end_of_record\n"
+
+
+def test_coverage_upload_updates_the_report(world):
+    world.hook(world.github.event())
+    world.work()
+    assert world.analyses()[0].features["test_coverage"] is None
+    assert world.client("developer@acme.test").post(f"/api/repositories/{world.repository}/coverage-token").status_code == 403
+    token = world.client().post(f"/api/repositories/{world.repository}/coverage-token").json()["token"]
+    ci = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    url = f"/api/coverage?commit={'a' * 40}"
+    absolute = lcov("/home/runner/work/shop/shop/services/payment_service.py", 3, 4)
+    assert ci.post(url, content=absolute).json() == {"files": 1, "analyses_started": 1}
+    assert ci.post(url, content=absolute).json()["analyses_started"] == 0  # nothing new
+    world.work()
+    latest = world.analyses()[-1]
+    assert (latest.trigger, latest.features["test_coverage"]) == ("coverage", 0.75)
+    assert "75% covered" in [f["value"] for f in latest.risk["factors"]]
+    assert not any("coverage report" in gap for gap in latest.report["missing_evidence"])
+    ci.post(url, content=lcov("web/src/money.ts", 1, 1))  # a second language adds to the first
+    world.work()
+    assert world.analyses()[-1].features["test_coverage"] == 0.75
+
+
+def test_coverage_of_the_base_commit_is_used_and_disclosed(world):
+    token = world.client().post(f"/api/repositories/{world.repository}/coverage-token").json()["token"]
+    TestClient(app).post(f"/api/coverage?commit={'b' * 40}", content=lcov("services/payment_service.py", 1, 2),
+                         headers={"Authorization": f"Bearer {token}"})
+    world.hook(world.github.event())
+    world.work()
+    [a] = world.analyses()
+    assert a.features["test_coverage"] == 0.5
+    assert any("measured at the base commit" in x for x in a.report["limitations"])
+
+
+def test_coverage_upload_rejects_bad_tokens_and_reports(world):
+    admin, url = world.client(), f"/api/coverage?commit={'a' * 40}"
+    old = admin.post(f"/api/repositories/{world.repository}/coverage-token").json()["token"]
+    new = admin.post(f"/api/repositories/{world.repository}/coverage-token").json()["token"]
+    send = lambda token, body: TestClient(app).post(url, content=body, headers={"Authorization": f"Bearer {token}"}).status_code  # noqa: E731
+    good = lcov("a.py", 1, 1)
+    assert send(old, good) == send("", good) == TestClient(app).post(url, content=good).status_code == 401
+    assert send(new, "<xml/>") == send(new, "SF:a.py\nDA:x,y\n") == 422
+    assert send(new, good) == 202
+
+
+def test_coverage_paths_match_only_when_unambiguous():
+    from backend.app.services.coverage import _lookup
+
+    files = {"/ci/a/src/util.py": [1, 2], "/ci/b/src/util.py": [2, 2], "pkg/core.py": [3, 4]}
+    assert _lookup(files, "src/util.py") is None
+    assert _lookup(files, "a/src/util.py") == [1, 2]
+    assert _lookup(files, "src/pkg/core.py") == [3, 4]

@@ -83,6 +83,7 @@ class Repository(Base):
     is_demo: Mapped[bool] = mapped_column(default=False)
     critical_paths: Mapped[dict] = mapped_column(default=dict)  # component glob -> 0..1
     post_comment: Mapped[bool] = mapped_column(default=False)
+    coverage_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
 
 
 class RepositoryGrant(Base):
@@ -166,6 +167,17 @@ class GraphSnapshot(Base):
     repository_id: Mapped[int] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"))
     commit_sha: Mapped[str] = mapped_column(String(64))
     data: Mapped[dict]
+
+
+class CoverageReport(Base):
+    __tablename__ = "coverage_reports"
+    __table_args__ = (UniqueConstraint("repository_id", "commit_sha"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    repository_id: Mapped[int] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"))
+    commit_sha: Mapped[str] = mapped_column(String(64))
+    files: Mapped[dict]  # path -> [covered lines, measurable lines]
+    created_at: Mapped[datetime] = mapped_column(default=now)
 
 
 class Deployment(Base):

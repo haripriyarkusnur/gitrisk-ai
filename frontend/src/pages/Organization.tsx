@@ -63,11 +63,31 @@ function RepositoryRow({ repository: r, users, admin }: { repository: Repository
               <textarea className="field mt-1 block w-full max-w-md font-mono" rows={3} placeholder="services/payment* 1" value={paths} onChange={(e) => setPaths(e.target.value)} />
             </label>
             <button className="button" disabled={save.isPending} onClick={savePaths}>Save critical paths</button>
+            <CoverageToken repository={r} />
             {save.error && <Notice tone="error">{save.error.message}</Notice>}
           </div>
         </details>
       )}
     </li>
+  );
+}
+
+function CoverageToken({ repository }: { repository: Repository }) {
+  const create = useMutation({ mutationFn: () => api<{ token: string }>(`/repositories/${repository.id}/coverage-token`, "POST") });
+  return (
+    <div>
+      <p>Test coverage: let CI upload an LCOV report for each commit.</p>
+      <button className="button mt-1" disabled={create.isPending} onClick={() => create.mutate()}>Create upload token</button>
+      <p className="mt-1 text-muted">A new token replaces the previous one.</p>
+      {create.data && (
+        <div className="mt-2">
+          <p>Store this token as a CI secret. It is shown only once.</p>
+          <p className="mt-1"><code>{create.data.token}</code></p>
+          <pre className="mt-2 overflow-x-auto rounded border border-line bg-page p-2 text-xs">{`curl --fail -H "Authorization: Bearer $GITRISK_COVERAGE_TOKEN" \\\n  --data-binary @lcov.info "${location.origin}/api/coverage?commit=<commit sha>"`}</pre>
+        </div>
+      )}
+      {create.error && <Notice tone="error">{create.error.message}</Notice>}
+    </div>
   );
 }
 

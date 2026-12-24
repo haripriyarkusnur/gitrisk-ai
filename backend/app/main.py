@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 
-from backend.app.api import analysis, auth, github, records, webhooks
+from backend.app.api import analysis, auth, coverage, github, records, webhooks
 from backend.app.api.deps import Db
 from backend.app.core.config import get_settings
 from backend.app.core.logging import configure_logging, log
@@ -26,7 +26,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="GitRisk AI", version="0.1.0", lifespan=lifespan)
-for module in (auth, github, analysis, records, webhooks):
+for module in (auth, github, analysis, coverage, records, webhooks):
     app.include_router(module.router)
 
 

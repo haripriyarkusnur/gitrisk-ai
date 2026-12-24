@@ -16,6 +16,8 @@ Sessions use an HTTP-only cookie set by `POST /api/auth/login`. Anything outside
 | `GET /api/analyses/compare?previous=&latest=` | Difference between two results | All |
 | `GET /api/repositories` | Repositories | All |
 | `PATCH /api/repositories/{id}` | Critical paths, comments, access | Admin |
+| `POST /api/repositories/{id}/coverage-token` | Create the CI upload token | Admin |
+| `POST /api/coverage?commit=` | Upload LCOV coverage | Coverage token |
 | `GET /api/repositories/{id}/graph?focus=&depth=&search=&sha=` | Dependency graph | All |
 | `GET /api/incidents?q=&component=&incident_type=&language=` | List, or similarity search with `q` | All |
 | `POST /api/incidents`, `POST /api/deployments` | Record outcomes | Admin, tech lead, DevOps |
@@ -23,6 +25,19 @@ Sessions use an HTTP-only cookie set by `POST /api/auth/login`. Anything outside
 | `GET /api/settings` | Configuration status | All |
 | `GET /api/github/install`, `GET /api/github/callback` | Connect GitHub | Admin |
 | `GET /api/users`, `POST /api/users`, `GET /api/audit` | People and audit log | Admin |
+
+## Uploading test coverage
+
+Create a token under Organization > Configure and store it as a CI secret. Then add this to the GitHub Actions job that runs your tests on pull requests:
+
+```yaml
+- run: coverage run -m pytest && coverage lcov -o lcov.info   # Vitest and Jest: use the lcov reporter
+- run: >
+    curl --fail -H "Authorization: Bearer ${{ secrets.GITRISK_COVERAGE_TOKEN }}" --data-binary @lcov.info
+    "https://<host>/api/coverage?commit=${{ github.event.pull_request.head.sha }}"
+```
+
+Use the pull request's head commit as shown, not `github.sha`, which is a temporary merge commit. Several uploads for one commit are combined. If the analysis has already finished, it runs again with the new data. Also upload from your main branch, with `github.sha`, so new pull requests have a baseline.
 
 ## Recording an outcome
 

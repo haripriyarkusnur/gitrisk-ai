@@ -49,7 +49,7 @@ def seed_demo() -> None:
 
     if get_settings().environment == "production":
         raise SystemExit("Refusing to create demo data in production")
-    password = secrets.token_urlsafe(12)
+    password = os.environ.get("GITRISK_DEMO_PASSWORD") or secrets.token_urlsafe(12)
     with new_session() as db:
         if db.scalar(select(User.id).where(User.email == DEMO_EMAIL)):
             raise SystemExit("Demo data already exists. Delete gitrisk.db and run the migration to start again.")

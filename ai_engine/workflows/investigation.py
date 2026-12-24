@@ -157,7 +157,7 @@ def _review_risk(state: State) -> dict:
 def _find_gaps(state: State) -> dict:
     features, gaps = state["risk"]["features"], []
     if features.get("test_coverage") is None:
-        gaps.append("No coverage report was available, so test coverage did not inform the score.")
+        gaps.append("No coverage report covers the changed files, so test coverage did not inform the score.")
     if features.get("historical_failure_rate") is None:
         gaps.append("Too few deployment outcomes are recorded for these components to estimate a past failure rate.")
     if features.get("change_frequency") is None:

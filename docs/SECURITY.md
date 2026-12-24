@@ -13,6 +13,7 @@
 | Injected markup in GitHub comments | Markup, links and mentions in untrusted text are escaped. |
 | Password attacks | scrypt hashes, a login limit, and equal work for unknown emails. |
 | Session theft | HTTP-only, SameSite=Lax cookies, Secure in production, valid for 12 hours. |
+| Stolen coverage token | It can only upload coverage for one repository. Only its hash is stored, and creating a new one disables it. |
 | Weak deployment | Production refuses to start with the development secret. |
 
 Audit events record who requested each analysis, for which commit, and every configuration change.

@@ -5,7 +5,9 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build",
+    "test": "playwright test --project tests",
+    "video": "playwright test --project video"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.9",

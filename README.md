@@ -6,6 +6,8 @@ It supports Python and TypeScript. It advises and never blocks a merge.
 
 ![Risk report for a pull request](docs/images/detail.png)
 
+A [one-minute demo video](docs/demo.webm) shows the whole flow with simulated data.
+
 ## Try it locally
 
 You need Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/) and Node 24. No Docker, API key or GitHub App is needed.
@@ -44,7 +46,7 @@ To connect your own repositories, follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md
 ## Limitations
 
 - Calls made through reflection, configuration or another repository are not visible.
-- Test coverage reports are not read yet.
+- Test coverage counts only if your CI uploads it. See [docs/API_DESIGN.md](docs/API_DESIGN.md).
 - Incident search matches words by default. Set an embedding provider to match meaning.
 
 ## Tests
@@ -53,6 +55,8 @@ To connect your own repositories, follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md
 uv run ruff check .
 uv run pytest
 cd frontend && npm run build
+npm test         # browser tests, needs Chrome
+npm run video    # records docs/demo.webm, needs: npx playwright install ffmpeg
 ```
 
 By default the tests use SQLite. Set `TEST_DATABASE_URL`, and `TEST_GRAPH_BACKEND=neo4j` with `NEO4J_PASSWORD`, to run them on the production stores. The tests delete all organizations in that database, so never point them at real data.

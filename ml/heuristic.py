@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-VERSION = "heuristic-v1"
+VERSION = "heuristic-v2"
 LEVELS = {"medium": 0.35, "high": 0.60}
 
 # signal: (weight, value at which the signal is fully on, label)
@@ -15,6 +15,7 @@ RULES = {
     "files_changed": (0.15, 20, "Many files changed"),
     "max_complexity": (0.25, 20, "Complex functions changed"),
     "untested_changes": (0.20, 3, "Changed code that no test was found to reach"),
+    "uncovered_share": (0.30, 1.0, "Changed files have untested lines"),
     "change_frequency": (0.10, 30, "Frequently modified files"),
 }
 
