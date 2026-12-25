@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     github_webhook_secret: str = ""
     github_client_id: str = ""
     github_client_secret: str = ""
+    github_token: str = ""  # optional, for reading public repositories: 5,000 requests an hour instead of 60
     github_api_url: str = "https://api.github.com"
 
     risk_scorer: Literal["heuristic", "model"] = "heuristic"
@@ -62,6 +63,11 @@ class Settings(BaseSettings):
     @classmethod
     def _no_trailing_slash(cls, url: str) -> str:
         return url.rstrip("/")
+
+    @field_validator("github_token")
+    @classmethod
+    def _strip_token(cls, token: str) -> str:
+        return token.strip()
 
     @model_validator(mode="after")
     def _production_is_locked_down(self):

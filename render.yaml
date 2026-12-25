@@ -30,4 +30,5 @@ services:
       - { key: NEO4J_USER, sync: false }
       - { key: NEO4J_PASSWORD, sync: false }
       - { key: LLM_API_KEY, sync: false }
+      - { key: GITHUB_TOKEN, sync: false }
       - { key: GITHUB_WEBHOOK_SECRET, generateValue: true }

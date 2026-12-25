@@ -29,6 +29,7 @@ Type keys only into the hosts' settings pages. Never put them in code, git or ch
 | `DATABASE_URL` | The Neon address |
 | `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` | From your `.env` |
 | `LLM_API_KEY` | From your `.env` |
+| `GITHUB_TOKEN` | A fine-grained GitHub token with **Public repositories** access and no other permission. Without it, pasted links share 60 GitHub requests an hour with other Render users |
 
 3. After it deploys, open `https://<render-address>/livez`. It should show `{"status":"ok"}`.
 

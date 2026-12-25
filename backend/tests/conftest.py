@@ -10,7 +10,7 @@ _folder = tempfile.mkdtemp(prefix="gitrisk-tests-")
 os.environ.update({  # set before any application module reads its settings; wins over a developer's .env
     "ENVIRONMENT": "development", "SECRET_KEY": "test-secret-that-is-long-enough-for-anything",
     "DATABASE_URL": os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_folder}/test.db",
-    "GITHUB_WEBHOOK_SECRET": "hook-secret", "GITHUB_APP_ID": "42", "GITHUB_APP_SLUG": "gitrisk",
+    "GITHUB_TOKEN": "", "GITHUB_WEBHOOK_SECRET": "hook-secret", "GITHUB_APP_ID": "42", "GITHUB_APP_SLUG": "gitrisk",
     "GITHUB_CLIENT_ID": "cid", "GITHUB_CLIENT_SECRET": "csecret", "GITHUB_PRIVATE_KEY_PATH": "",
     "GITHUB_PRIVATE_KEY": _key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode(),

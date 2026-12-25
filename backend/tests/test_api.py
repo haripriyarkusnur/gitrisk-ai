@@ -22,8 +22,9 @@ from backend.app.core import security
 from backend.app.core.config import DEV_SECRET, ROOT, Settings
 from backend.app.core.db import new_session
 from backend.app.core.security import hash_password, sign
+from backend.app.integrations import github as github_client
 from backend.app.integrations import github_app
-from backend.app.integrations.github import GitHubClient, installation_for_user
+from backend.app.integrations.github import GitHubClient, GitHubError, installation_for_user
 from backend.app.main import app
 from backend.app.models import Analysis, Deployment, Installation, Organization, Repository, ServerSecret, User, WebhookDelivery, now
 from backend.app.services import analysis as pipeline
@@ -792,6 +793,38 @@ def test_a_private_project_works_as_soon_as_access_is_given_on_github(by_link):
     assert client.post("/api/pull-requests", json=body).json()["status"] == "queued"
     by_link.work()
     assert client.get("/api/pull-requests").json()["items"][0]["analysis"]["status"] == "completed"
+
+
+def _reader(monkeypatch, answer):
+    """A client for public repositories on a server that has a GITHUB_TOKEN, and the requests it sends."""
+    monkeypatch.setattr(github_client, "get_settings", lambda: Settings(_env_file=None, github_token=" owner-token\n"))
+    seen = []
+
+    def handle(request):
+        seen.append((request.url.path, request.headers.get("authorization")))
+        return answer(request)
+    return GitHubClient(None, httpx.MockTransport(handle)), seen
+
+
+def test_the_servers_token_reads_public_projects(monkeypatch):
+    client, seen = _reader(monkeypatch, lambda r: httpx.Response(200, json={"private": False, "number": 7}))
+    assert client.pull_request(REPO, 7)["number"] == client.pull_request(REPO, 7)["number"] == 7
+    assert len(seen) == 3 and {auth for _, auth in seen} == {"Bearer owner-token"}  # checked to be public once
+
+
+def test_the_servers_token_never_shows_a_private_project(monkeypatch):
+    client, seen = _reader(monkeypatch, lambda r: httpx.Response(200, json={"private": True}))
+    for read in (lambda: client.pull_request(REPO, 7), lambda: client.latest_commit(REPO), lambda: client.snapshot(REPO, "a" * 40)):
+        with pytest.raises(GitHubError) as refused:
+            read()
+        assert not refused.value.retryable
+    assert {path for path, _ in seen} == {f"/repos/{REPO}"}
+
+
+def test_an_expired_token_does_not_stop_public_links(monkeypatch):
+    client, seen = _reader(monkeypatch, lambda r: httpx.Response(401) if "authorization" in r.headers else httpx.Response(200, json={"number": 7}))
+    assert client.pull_request(REPO, 7)["number"] == 7
+    assert [auth for _, auth in seen] == ["Bearer owner-token", None]
 
 
 # --- GitHub App entered in the dashboard -----------------------------------------------------------

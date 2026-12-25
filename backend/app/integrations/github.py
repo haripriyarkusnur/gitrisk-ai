@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import posixpath
 import tarfile
 import time
@@ -11,6 +12,7 @@ from urllib.parse import quote
 import httpx
 
 from backend.app.core.config import get_settings
+from backend.app.core.logging import log
 from backend.app.integrations.github_app import github_app
 from code_intelligence.changes import ChangedFile
 from code_intelligence.parsers import is_supported
@@ -25,17 +27,19 @@ SKIP_DIRS = {"node_modules", "vendor", "dist", "build", ".venv", "site-packages"
 class GitHubError(Exception):
     """`retryable` separates outages and rate limits from permanent failures."""
 
-    def __init__(self, message: str, retryable: bool, retry_after: int | None = None):
+    def __init__(self, message: str, retryable: bool, retry_after: int | None = None, status: int | None = None):
         super().__init__(message)
-        self.retryable, self.retry_after = retryable, retry_after
+        self.retryable, self.retry_after, self.status = retryable, retry_after, status
 
 
 class GitHubClient:
     _tokens: dict[int, tuple[str, float]] = {}
 
     def __init__(self, installation_id: int | None, transport: httpx.BaseTransport | None = None):
-        """Without an installation the client is anonymous and can only read public repositories."""
+        """Without an installation the client can only read public repositories."""
         self.installation_id = installation_id
+        self._public_token = "" if installation_id is not None else get_settings().github_token
+        self._known_public: set[str] = set()
         self._http = httpx.Client(
             base_url=get_settings().github_api_url, timeout=30, follow_redirects=True, transport=transport,
             headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
@@ -77,12 +81,31 @@ class GitHubClient:
         raise GitHubError(
             f"GitHub returned HTTP {response.status_code} for {method} {url.split('?')[0]}",
             retryable=limited or response.status_code >= 500, retry_after=int(wait) if wait else None,
+            status=response.status_code,
         )
 
     def _api(self, method: str, url: str, **kwargs) -> httpx.Response:
         if self.installation_id is not None:
             kwargs["headers"] = {**kwargs.get("headers", {}), "Authorization": f"Bearer {self._token()}"}
+        elif self._public_token:
+            try:
+                return self._send_with_public_token(method, url, **kwargs)
+            except GitHubError as exc:
+                if exc.retryable or exc.status not in {401, 403}:
+                    raise
+                log("GitHub refused GITHUB_TOKEN; reading without it", logging.WARNING, status=exc.status)
+                self._public_token = ""
         return self._send(method, url, **kwargs)
+
+    def _send_with_public_token(self, method: str, url: str, **kwargs) -> httpx.Response:
+        """The token belongs to the server's owner, so it must never show a private repository to a company."""
+        auth = {"Authorization": f"Bearer {self._public_token}"}
+        repo = "/".join(url.split("/")[2:4]).lower()
+        if repo not in self._known_public:
+            if self._send("GET", f"/repos/{repo}", headers=auth).json()["private"]:
+                raise GitHubError("This repository is private", retryable=False, status=404)
+            self._known_public.add(repo)
+        return self._send(method, url, **{**kwargs, "headers": {**kwargs.get("headers", {}), **auth}})
 
     def _pages(self, url: str, key: str | None = None, limit: int = 30, **params):
         for page in range(1, limit + 1):
