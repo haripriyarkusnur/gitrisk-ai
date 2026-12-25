@@ -4,7 +4,7 @@ export type Provenance = "observed" | "inferred";
 export interface User { id: number; email: string; name: string; role: string; organization: string }
 
 export interface AnalysisSummary {
-  id: number; head_sha: string; run: number; status: string; is_current: boolean; risk_level: Level | null; risk_score: number | null;
+  id: number; head_sha: string; run: number; status: string; stage?: string | null; is_current: boolean; risk_level: Level | null; risk_score: number | null;
   scorer_version: string | null; trigger: string; triggered_by: string; attempts: number; error: string | null; created_at: string;
   completed_at: string | null; duration_seconds: number | null;
 }
@@ -12,6 +12,8 @@ export interface PullRequest {
   id: number; number: number; title: string; author: string; branch: string; base_branch: string; head_sha: string; url: string | null;
   updated_at: string; repository: { id: number; full_name: string; is_demo: boolean }; analysis: AnalysisSummary | null;
 }
+/** Projects can also be analyzed without a pull request. Their latest commit then has the number 0. */
+export const titleOf = (p: PullRequest) => (p.number ? `#${p.number} ${p.title}` : `Latest commit: ${p.title}`);
 export interface PullRequestDetail extends PullRequest { body: string; history: AnalysisSummary[] }
 
 export interface PathStep { id: string; relation?: string; provenance?: Provenance; line?: number | null }
@@ -53,7 +55,7 @@ export interface Overview {
   trend: ({ date: string } & Record<Level, number>)[]; high_risk: PullRequest[];
 }
 export interface Repository {
-  id: number; full_name: string; active: boolean; restricted: boolean; is_demo: boolean; critical_paths: Record<string, number>;
+  id: number; full_name: string; active: boolean; restricted: boolean; is_demo: boolean; is_public_link: boolean; critical_paths: Record<string, number>;
   post_comment: boolean; granted_user_ids: number[];
 }
 export interface GraphNode {
@@ -76,10 +78,11 @@ export interface ModelVersion {
 }
 export interface Models {
   scorer: string; active_version: string | null; versions: ModelVersion[];
+  rules: { label: string; weight: number }[]; recorded: { deployments: number; failures: number };
   drift: { status: string; observations: number; required: number; features: Record<string, number> } | null;
 }
 export interface Settings {
-  github_configured: boolean; installations: { id: number; account: string; created_at: string }[]; risk_scorer: string; llm: string | null;
+  github_configured: boolean; github_app: { slug: string | null; source: "environment" | "settings" | null; can_manage: boolean; webhook_url: string }; installations: { id: number; account: string; created_at: string }[]; risk_scorer: string; llm: string | null;
   embedder: string; graph_backend: string; task_backend: string;
 }
 export interface AuditEvent { id: number; actor: string; action: string; detail: Record<string, unknown>; created_at: string }

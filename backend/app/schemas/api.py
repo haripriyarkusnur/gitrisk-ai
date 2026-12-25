@@ -14,11 +14,38 @@ class LoginIn(BaseModel):
     password: str = Field(max_length=200)
 
 
+class SignupIn(BaseModel):
+    organization: str = Field(max_length=200, pattern=r"\S")
+    name: str = Field(max_length=200, pattern=r"\S")
+    email: str = Field(max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")
+    password: str = Field(min_length=12, max_length=200)
+
+
+class PullRequestLinkIn(BaseModel):
+    url: str = Field(max_length=500)
+
+
 class UserIn(BaseModel):
     email: str = Field(max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")
     name: str = Field(min_length=1, max_length=200)
     role: Role
     password: str = Field(min_length=12, max_length=200)
+
+
+class UserEdit(BaseModel):
+    """Only the fields that are sent change."""
+
+    email: str | None = Field(None, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")
+    name: str | None = Field(None, max_length=200, pattern=r"\S")
+    role: Role | None = None
+    password: str | None = Field(None, min_length=12, max_length=200)
+
+
+class GitHubAppIn(BaseModel):
+    app_id: str = Field(pattern=r"^\s*\d{1,20}\s*$")
+    client_secret: str = Field(min_length=10, max_length=200)
+    private_key: str = Field(min_length=100, max_length=20_000)
+    webhook_secret: str = Field("", max_length=200)
 
 
 class RepositoryIn(BaseModel):

@@ -4,7 +4,7 @@ import logging
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 
@@ -25,7 +25,9 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="GitRisk AI", version="0.1.0", lifespan=lifespan)
+_internal = get_settings().internal_endpoints
+app = FastAPI(
+    title="GitRisk AI", version="0.1.0", lifespan=lifespan, openapi_url="/openapi.json" if _internal else None)
 for module in (auth, github, analysis, coverage, records, webhooks):
     app.include_router(module.router)
 
@@ -39,12 +41,18 @@ async def observe(request: Request, call_next):
         log("request failed", logging.ERROR, exc_info=True, method=request.method, path=request.url.path)
         response = JSONResponse({"detail": "Internal server error"}, status_code=500)
     elapsed = round((time.perf_counter() - started) * 1000, 1)
-    if request.url.path != "/healthz":
+    if request.url.path not in {"/healthz", "/livez"}:
         log("request", method=request.method, path=request.url.path, status=response.status_code, ms=elapsed)
     response.headers["X-Content-Type-Options"] = "nosniff"
     if request.url.path.startswith("/api"):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.get("/livez", tags=["operations"])
+def live() -> dict:
+    """Is the process up? Leaves the database alone, so frequent checks do not keep a serverless one awake."""
+    return {"status": "ok"}
 
 
 @app.get("/healthz", tags=["operations"])
@@ -53,9 +61,11 @@ def health(db: Db) -> HealthOut:
     return HealthOut(status="ok", database="ok", time=now())
 
 
-@app.get("/metrics", tags=["operations"])
+@app.get("/metrics", tags=["operations"], include_in_schema=_internal)
 def metrics(db: Db) -> Response:
     """Prometheus text format. Holds counts only; the bundled nginx does not expose this path."""
+    if not _internal:
+        raise HTTPException(404)
     lines = ["# TYPE gitrisk_analyses gauge"]
     for status, count in db.execute(select(Analysis.status, func.count()).group_by(Analysis.status)):
         lines.append(f'gitrisk_analyses{{status="{status}"}} {count}')

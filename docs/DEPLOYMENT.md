@@ -1,6 +1,10 @@
 # Deployment
 
+For Netlify, Render and Neon, follow [HOSTING.md](HOSTING.md).
+
 ## 1. Create the GitHub App
+
+The easy way: once the server runs, open **Settings** and choose **Set up with GitHub**. It fills in everything below and stores the details encrypted. Do it again if `SECRET_KEY` or the site's address changes. On a live server only an admin of the first company can do this. The manual way:
 
 In GitHub, open Settings > Developer settings > GitHub Apps > New GitHub App.
 

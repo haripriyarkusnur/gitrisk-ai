@@ -42,12 +42,18 @@ def make_client(pr: PullRequest) -> GitHubClient | None:
     return None if pr.repository.is_demo else GitHubClient(pr.repository.installation_id)
 
 
+def _enter(db: Session, analysis: Analysis, stage: str) -> None:
+    """Record the step now starting, so the dashboard can show real progress."""
+    analysis.stage = stage
+    db.commit()
+
+
 def run_analysis(analysis_id: int) -> None:
     """Run one job. Safe to call twice: only one caller can claim a queued job."""
     with new_session() as db:
         claimed = db.execute(
             update(Analysis).where(Analysis.id == analysis_id, Analysis.status.in_(["queued", "retrying"]))
-            .values(status="running", attempts=Analysis.attempts + 1, started_at=now(), updated_at=now(), error=None)
+            .values(status="running", stage="reading", attempts=Analysis.attempts + 1, started_at=now(), updated_at=now(), error=None)
         )
         db.commit()
         if claimed.rowcount == 0:
@@ -67,7 +73,7 @@ def run_analysis(analysis_id: int) -> None:
             publishing.start(db, client, analysis)
             if analysis.report is None:  # a retry after a publishing failure keeps the finished report
                 _analyze(db, client, analysis)
-                db.commit()
+            _enter(db, analysis, "publishing")
             db.refresh(pr)
             publishing.finish(db, client, analysis)
             analysis.status, analysis.completed_at = "completed", now()
@@ -100,11 +106,14 @@ def _analyze(db: Session, client: GitHubClient | None, analysis: Analysis) -> No
     contents = (
         sources.from_demo(pr) if client is None else sources.from_github(client, pr, analysis.head_sha, analysis.base_sha)
     )
+    _enter(db, analysis, "mapping")
     changes = analyze_changes(contents.files)
     impact = analyze_impact({path: parse(path, text) for path, text in contents.snapshot.items()}, changes)
+    _enter(db, analysis, "scoring")
     risk, risk_limitations = assess_risk(db, analysis, changes, impact, contents.change_frequency)
     languages = {f.language for f in (*changes.head_files.values(), *changes.base_files.values())}
 
+    _enter(db, analysis, "writing")
     report = investigate(
         title=pr.title, repository_id=repository.id, changes=changes.to_dict(), impact=impact.to_dict(), risk=risk,
         limitations=[*changes.limitations, *impact.limitations, *risk_limitations],

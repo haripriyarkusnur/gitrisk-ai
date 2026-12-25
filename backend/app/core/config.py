@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -17,11 +17,15 @@ class Settings(BaseSettings):
     environment: Literal["development", "production"] = "development"
     secret_key: str = DEV_SECRET
     public_url: str = "http://localhost:5173"  # where users reach the dashboard
+    render_external_url: str = ""  # Render sets this to the backend's own address
     database_url: str = f"sqlite:///{(ROOT / 'gitrisk.db').as_posix()}"
 
     task_backend: Literal["inline", "celery"] = "inline"
     redis_url: str = "redis://localhost:6379/0"
     max_attempts: int = 4
+    inline_workers: int = 2  # analyses at once when TASK_BACKEND=inline
+    open_signup: bool | None = None  # unset: anyone in development; in production only until the first company exists
+    internal_endpoints: bool = True  # /metrics and /docs; turn off when the API itself is on the internet
 
     graph_backend: Literal["sql", "neo4j"] = "sql"
     neo4j_uri: str = "bolt://localhost:7687"
@@ -44,6 +48,20 @@ class Settings(BaseSettings):
     embedding_provider: Literal["hashing", "openai"] = "hashing"
     embedding_api_key: str = ""
     embedding_model: str = ""
+
+    @field_validator("database_url")
+    @classmethod
+    def _use_psycopg(cls, url: str) -> str:
+        """Hosts such as Neon hand out postgres:// or postgresql:// addresses; SQLAlchemy needs the driver's name."""
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url.removeprefix(prefix)
+        return url
+
+    @field_validator("public_url")
+    @classmethod
+    def _no_trailing_slash(cls, url: str) -> str:
+        return url.rstrip("/")
 
     @model_validator(mode="after")
     def _production_is_locked_down(self):

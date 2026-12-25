@@ -7,7 +7,7 @@ def assess(incident: dict, changed: set[str], impacted: set[str], repository_id:
     component, reasons, points = incident.get("component"), [], 0
     if component and component in changed:
         points += 2
-        reasons.append(f"It affected {component}, which this pull request changes.")
+        reasons.append(f"It affected {component}, which this change edits.")
     elif component and component in impacted:
         points += 1
         reasons.append(f"It affected {component}, which depends on the changed code.")

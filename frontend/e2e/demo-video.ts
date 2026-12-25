@@ -50,7 +50,7 @@ test("demo", async ({ page, request }) => {
   await expect(page.getByRole("group", { name: "Dependency graph" })).toBeVisible();
   await say(page, "The dependency explorer shows what the function uses, and what uses it.", 5);
 
-  await page.getByRole("link", { name: "Pull requests", exact: true }).click();
+  await page.getByRole("link", { name: "Analyze", exact: true }).click();
   await page.getByRole("link", { name: "#7 Retry charges" }).click();
   await page.getByRole("link", { name: "aaaaaaaaaa" }).click();
   await request.get(`${GITHUB}/push`);
@@ -68,8 +68,8 @@ test("demo", async ({ page, request }) => {
   await say(page, "Where a team has recorded incidents, similar ones appear with their cause and fix.", 5);
 
   await page.getByRole("link", { name: "Model" }).click();
-  await expect(page.getByRole("heading", { name: "Calibration" })).toBeVisible();
-  await say(page, "The machine learning model has only seen simulated deployments, so it does not set the score yet.", 6);
+  await expect(page.getByRole("heading", { name: "No trained model yet" })).toBeVisible();
+  await say(page, "Fixed rules set the score. A model can take over once real releases have been recorded.", 6);
   await say(page, "GitRisk AI advises. People decide what to release.", 4);
   const video = page.video()!;
   await page.close();

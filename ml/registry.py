@@ -47,6 +47,12 @@ def current_model() -> RiskModel | None:
     return RiskModel(REGISTRY / pointer.read_text(encoding="utf-8").strip()) if pointer.exists() else None
 
 
+def serving_model() -> RiskModel | None:
+    """The model the application may use: only one trained on real outcomes. A simulated one is for testing the pipeline."""
+    model = current_model()
+    return model if model and not model.metadata["is_synthetic"] else None
+
+
 def all_metadata() -> list[dict]:
     items = [json.loads(p.read_text(encoding="utf-8")) for p in REGISTRY.glob("*/metadata.json")]
     return sorted(items, key=lambda m: m["created_at"], reverse=True)

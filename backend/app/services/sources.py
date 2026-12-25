@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta
 
-from backend.app.integrations.github import GitHubClient, GitHubError
+from backend.app.integrations.github import LATEST, GitHubClient, GitHubError
 from backend.app.models import PullRequest, now
 from code_intelligence.changes import ChangedFile
 from code_intelligence.parsers import is_supported
@@ -22,9 +22,9 @@ class PullRequestContents:
 
 def from_github(client: GitHubClient, pr: PullRequest, head_sha: str, base_sha: str) -> PullRequestContents:
     repo = pr.repository.full_name
-    base = client.merge_base(repo, base_sha, head_sha)
+    base = base_sha if pr.number == LATEST else client.merge_base(repo, base_sha, head_sha)
     snapshot = client.snapshot(repo, head_sha)
-    files = client.changed_files(repo, pr.number, base, snapshot)
+    files = client.changed_files(repo, pr.number, base, head_sha, snapshot)
     since = (now() - timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         paths = [f.previous_path or f.path for f in files if is_supported(f.path) and f.status != "added"]

@@ -7,6 +7,7 @@ import secrets
 import time
 
 import jwt
+from cryptography.fernet import Fernet, InvalidToken
 
 from backend.app.core.config import get_settings
 
@@ -38,6 +39,27 @@ def unsign(purpose: str, token: str) -> dict | None:
     try:
         return jwt.decode(token, get_settings().secret_key, ["HS256"], audience=purpose)
     except jwt.PyJWTError:
+        return None
+
+
+def password_mark(password_hash: str) -> str:
+    """Ties a session to one password: a new password, or another user who gets a deleted user's id, does not match."""
+    return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
+
+
+def _box() -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(b"server-secrets:" + get_settings().secret_key.encode()).digest()))
+
+
+def encrypt(text: str) -> str:
+    return _box().encrypt(text.encode()).decode()
+
+
+def decrypt(token: str) -> str | None:
+    """None when SECRET_KEY has changed since the value was saved."""
+    try:
+        return _box().decrypt(token.encode()).decode()
+    except InvalidToken:
         return None
 
 

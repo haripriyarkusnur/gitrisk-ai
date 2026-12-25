@@ -29,7 +29,7 @@ export function GraphView({ data, focus, onSelect }: { data: GraphData; focus: s
         const y1 = a.y + BOX_H / 2, y2 = b.y + BOX_H / 2, bend = same ? 40 : (x2 - x1) / 2;
         const path = same ? `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 + bend} ${y2} ${x2} ${y2}` : `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`;
         return (
-          <path key={`${e.source}${e.target}${e.kind}`} d={path} fill="none" stroke="var(--muted)" strokeWidth="1.25" opacity="0.7"
+          <path key={`${e.source}${e.target}${e.kind}`} d={path} fill="none" stroke="var(--muted)" strokeWidth="1.25" opacity="0.6"
             strokeDasharray={e.provenance === "inferred" ? "5 4" : undefined} markerEnd="url(#arrow)">
             <title>{`${e.source} ${e.kind} ${e.target} (${e.provenance})`}</title>
           </path>
@@ -42,9 +42,9 @@ export function GraphView({ data, focus, onSelect }: { data: GraphData; focus: s
           <g key={n.id} transform={`translate(${p.x} ${p.y})`} role="button" tabIndex={0} aria-label={`${n.kind} ${n.id}`} className="cursor-pointer"
             onClick={() => onSelect(n.id)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onSelect(n.id)}>
             <title>{n.id}</title>
-            <rect width={BOX_W} height={BOX_H} rx="5" fill="var(--surface)" stroke={selected ? "var(--accent)" : "var(--line)"} strokeWidth={selected ? 2 : 1} />
-            <text x="9" y="14" fontSize="12" fill="var(--ink)" textDecoration={n.removed ? "line-through" : undefined}>{name}</text>
-            <text x="9" y="27" fontSize="10" fill="var(--muted)">{n.is_test ? "test " : ""}{n.kind}</text>
+            <rect width={BOX_W} height={BOX_H} rx="8" fill={selected ? "var(--deep)" : "var(--surface)"} stroke={selected ? "var(--deep-accent)" : "var(--line)"} strokeWidth="1.5" className={selected ? "" : "hover:stroke-accent"} />
+            <text x="9" y="14" fontSize="12" fontWeight="500" fill={selected ? "#fff" : "var(--ink)"} textDecoration={n.removed ? "line-through" : undefined}>{name}</text>
+            <text x="9" y="27" fontSize="10" fill={selected ? "var(--deep-muted)" : "var(--muted)"}>{n.is_test ? "test " : ""}{n.kind}</text>
           </g>
         );
       })}

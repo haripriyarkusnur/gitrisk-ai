@@ -20,10 +20,10 @@ from sqlalchemy import select
 from backend.app.core.config import get_settings
 from backend.app.core.db import new_session
 from backend.app.core.security import hash_password
-from backend.app.models import Deployment, Organization, PullRequest, Repository, User, now
+from backend.app.models import Analysis, Deployment, Organization, PullRequest, Repository, User, now
 from backend.app.services.analysis import run_analysis
 from backend.app.services.incidents import add_incident
-from backend.app.services.pull_requests import new_analysis, record_event
+from backend.app.services.pull_requests import fetch, new_analysis, public_repository, record_event
 
 DEMO_EMAIL = "demo@gitrisk.local"
 
@@ -90,29 +90,19 @@ def _sha(*parts) -> str:
 
 def analyze_public(repo: str, number: int, email: str) -> None:
     """Analyze a public pull request read-only. Nothing is published to GitHub."""
-    from backend.app.integrations.github import GitHubClient
-    from backend.app.services import analysis as pipeline
-
-    client = GitHubClient(None)
-    payload = {"pull_request": client.pull_request(repo, number)}
+    data = fetch(repo, number, None)
     with new_session() as db:
         user = db.scalar(select(User).where(User.email == email))
         if user is None:
             raise SystemExit(f"No user {email}. Run create-admin or seed-demo first.")
-        repository = db.scalar(select(Repository).where(Repository.org_id == user.org_id, Repository.full_name == repo))
-        if repository is None:
-            # No github_id: webhooks never match this row, and it stays inactive so the app cannot publish for it.
-            repository = Repository(org_id=user.org_id, full_name=repo, active=False)
-            db.add(repository)
-            db.flush()
-        pr, analysis = record_event(db, repository, payload, "opened", user.email)
+        repository = public_repository(db, user.org_id, data["base"]["repo"]["full_name"])
+        pr, analysis = record_event(db, repository, {"pull_request": data}, "opened", user.email)
         analysis = analysis or new_analysis(db, pr, "manual", user.email, rerun=True)
         db.commit()
         job = analysis.id
-    pipeline.publishing.start = pipeline.publishing.finish = pipeline.publishing.fail = lambda *_: None
-    pipeline.run_analysis(job)
+    run_analysis(job)
     with new_session() as db:
-        done = db.get(pipeline.Analysis, job)
+        done = db.get(Analysis, job)
         print(json.dumps({"status": done.status, "error": done.error, "features": done.features, "report": done.report}, indent=2))
 
 

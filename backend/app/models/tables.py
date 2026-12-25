@@ -15,8 +15,10 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    and_,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from ai_engine.embeddings import DIMENSIONS
@@ -85,6 +87,16 @@ class Repository(Base):
     post_comment: Mapped[bool] = mapped_column(default=False)
     coverage_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
 
+    @hybrid_property
+    def is_public_link(self) -> bool:
+        """Added by pasting a link, not through the GitHub App. It is read anonymously and never written to."""
+        return self.github_id is None and not self.is_demo
+
+    @is_public_link.inplace.expression
+    @classmethod
+    def _is_public_link(cls):
+        return and_(cls.github_id.is_(None), cls.is_demo.is_(False))
+
 
 class RepositoryGrant(Base):
     __tablename__ = "repository_grants"
@@ -131,6 +143,7 @@ class Analysis(Base):
     trigger: Mapped[str] = mapped_column(String(40))
     triggered_by: Mapped[str] = mapped_column(String(320))
     status: Mapped[str] = mapped_column(String(20), default="queued")  # queued|running|retrying|completed|failed|superseded
+    stage: Mapped[str | None] = mapped_column(String(20))  # reading|mapping|scoring|writing|publishing, the latest step begun
     attempts: Mapped[int] = mapped_column(default=0)
     error: Mapped[str | None] = mapped_column(Text)
     risk_level: Mapped[str | None] = mapped_column(String(10))
@@ -229,3 +242,12 @@ class AuditEvent(Base):
     action: Mapped[str] = mapped_column(String(80))
     detail: Mapped[dict] = mapped_column(default=dict)
     created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class ServerSecret(Base):
+    """Belongs to the server, not to one organization. Encrypted with a key made from SECRET_KEY."""
+
+    __tablename__ = "server_secrets"
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    encrypted: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)

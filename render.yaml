@@ -1,0 +1,33 @@
+# Backend hosting on one server: the API runs analyses itself, without Redis or a separate worker.
+# "sync: false" values are typed into Render's dashboard and never stored here. See docs/HOSTING.md.
+services:
+  - type: web
+    name: gitrisk-api
+    runtime: docker
+    dockerfilePath: ./infrastructure/docker/backend.Dockerfile
+    dockerContext: .
+    dockerCommand: sh infrastructure/docker/start.sh
+    # "free" sleeps after 15 idle minutes, and GitHub does not wait for it to wake.
+    # Change to 0.5c-512mb (paid, always on) before relying on webhooks.
+    plan: free
+    region: singapore
+    numInstances: 1
+    healthCheckPath: /livez
+    autoDeployTrigger: checksPass
+    envVars:
+      - { key: ENVIRONMENT, value: production }
+      - { key: SECRET_KEY, generateValue: true }
+      - { key: TASK_BACKEND, value: inline }
+      - { key: INLINE_WORKERS, value: "1" }
+      - { key: INTERNAL_ENDPOINTS, value: "false" }
+      - { key: RISK_SCORER, value: heuristic }
+      - { key: GRAPH_BACKEND, value: neo4j }
+      - { key: LLM_PROVIDER, value: gemini }
+      - { key: LLM_MODEL, value: gemini-3.5-flash-lite }
+      - { key: PUBLIC_URL, sync: false }
+      - { key: DATABASE_URL, sync: false }
+      - { key: NEO4J_URI, sync: false }
+      - { key: NEO4J_USER, sync: false }
+      - { key: NEO4J_PASSWORD, sync: false }
+      - { key: LLM_API_KEY, sync: false }
+      - { key: GITHUB_WEBHOOK_SECRET, generateValue: true }

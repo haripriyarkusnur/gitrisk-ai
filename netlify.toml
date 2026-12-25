@@ -1,0 +1,15 @@
+# Dashboard hosting. Set BACKEND_URL in Netlify's environment variables. See docs/HOSTING.md.
+[build]
+  base = "frontend"
+  command = "npm run build && node netlify-redirects.mjs"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://github.com"
+    Referrer-Policy = "same-origin"
+    X-Content-Type-Options = "nosniff"

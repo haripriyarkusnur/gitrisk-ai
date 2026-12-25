@@ -6,8 +6,6 @@ It supports Python and TypeScript. It advises and never blocks a merge.
 
 ![Risk report for a pull request](docs/images/detail.png)
 
-A [one-minute demo video](docs/demo.webm) shows the whole flow with simulated data.
-
 ## Try it locally
 
 You need Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/) and Node 24. No Docker, API key or GitHub App is needed.
@@ -29,18 +27,14 @@ npm run dev
 
 Open http://localhost:5173. The demo organization, its incidents and its deployments are simulated.
 
-To analyze a real public pull request without publishing anything to GitHub:
-
-```bash
-uv run python -m backend.app.cli analyze-public encode/httpx 3139
-```
+To work with real data, choose **Create a company** on the sign-in page, then paste the link of a public GitHub pull request, for example https://github.com/encode/httpx/pull/3139. A project link analyzes the newest commit that changed code. Nothing is posted to GitHub. Without a connected GitHub App, GitHub allows 60 requests an hour, and each analysis uses about 5 to 15.
 
 To connect your own repositories, follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## What to know about the risk score
 
 - The headline score comes from **fixed rules**. It is not a probability.
-- The machine learning model was trained on **simulated** deployments. It appears next to the score for comparison. On the simulated test set it reaches a PR-AUC of 0.174, against 0.165 for the rules and 0.083 for random ranking. The difference from the rules is within the margin of error.
+- The application uses **no machine learning model yet**. The one in `ml/models` was trained on simulated deployments to test the training pipeline, so the application ignores it.
 - To get a useful model, record real deployments and incidents, then train on them. See [docs/ML_DESIGN.md](docs/ML_DESIGN.md).
 
 ## Limitations

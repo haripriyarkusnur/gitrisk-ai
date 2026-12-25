@@ -15,10 +15,14 @@ from code_intelligence.impact_analysis import ImpactResult
 from code_intelligence.model import component_of
 from ml import heuristic
 from ml.features.definitions import FEATURE_NAMES, OBSERVATION_DAYS, criticality
-from ml.registry import current_model
+from ml.registry import serving_model
 
 MIN_DEPLOYMENTS = 5
 WINDOW = timedelta(days=OBSERVATION_DAYS)
+
+
+def active_scorer() -> str:
+    return "model" if get_settings().risk_scorer == "model" and serving_model() else "heuristic"
 
 
 def is_regression(d: Deployment) -> bool:
@@ -67,7 +71,7 @@ def assess_risk(
             factor["value"] = f"{coverage:.0%} covered"
 
     try:
-        model = current_model().predict(features) if current_model() else None
+        model = found.predict(features) if (found := serving_model()) else None
     except Exception:  # the model is advisory; losing it must not lose the report
         log("model prediction failed", logging.ERROR, exc_info=True)
         model = None
@@ -78,8 +82,6 @@ def assess_risk(
     if get_settings().risk_scorer == "model" and model is not None:
         headline = {"kind": "model", "level": model["level"], "score": model["probability"], "version": model["version"],
                     "factors": [f for f in model["factors"] if f["contribution"] > 0]}
-        if model["is_synthetic"]:
-            limitations.append("The risk probability comes from a model trained on simulated outcomes, not real deployments.")
     else:
         headline = {"kind": "heuristic", **{k: baseline[k] for k in ("level", "score", "version", "factors")}}
         limitations.append("The risk score comes from fixed rules. It is not a probability of failure.")

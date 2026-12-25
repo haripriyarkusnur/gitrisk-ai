@@ -9,12 +9,13 @@ import time
 from urllib.parse import quote
 
 import httpx
-import jwt
 
 from backend.app.core.config import get_settings
+from backend.app.integrations.github_app import github_app
 from code_intelligence.changes import ChangedFile
 from code_intelligence.parsers import is_supported
 
+LATEST = 0  # stands in for a pull request number: the newest commit of the default branch, compared with its parent
 MAX_FILE = 1_000_000  # bytes
 MAX_ARCHIVE = 200_000_000
 MAX_SOURCES = 8_000
@@ -50,10 +51,11 @@ class GitHubClient:
         token, expires = self._tokens.get(self.installation_id, ("", 0.0))
         if expires - 120 > time.time():
             return token
-        settings, now = get_settings(), int(time.time())
-        app_jwt = jwt.encode({"iat": now - 60, "exp": now + 540, "iss": settings.github_app_id}, settings.private_key, "RS256")
+        app = github_app()
+        if app is None:
+            raise GitHubError("This server is no longer linked to GitHub", retryable=False)
         body = self._send(
-            "POST", f"/app/installations/{self.installation_id}/access_tokens", headers={"Authorization": f"Bearer {app_jwt}"}
+            "POST", f"/app/installations/{self.installation_id}/access_tokens", headers={"Authorization": f"Bearer {app.token()}"}
         ).json()
         self._tokens[self.installation_id] = (body["token"], time.time() + 3600)
         return body["token"]
@@ -98,16 +100,40 @@ class GitHubClient:
     def pull_request(self, repo: str, number: int) -> dict:
         return self._api("GET", f"/repos/{repo}/pulls/{number}").json()
 
+    def latest_commit(self, repo: str, look_back: int = 5) -> dict:
+        """The newest commit that changed code this app reads, in the form of a pull request."""
+        about = self._api("GET", f"/repos/{repo}").json()
+        name, branch = about["full_name"], about["default_branch"]
+        recent = self._api("GET", f"/repos/{name}/commits", params={"sha": branch, "per_page": look_back}).json()
+        chosen = recent[0]
+        for commit in recent:
+            detail = self._api("GET", f"/repos/{name}/commits/{commit['sha']}").json()
+            if any(is_supported(f["filename"]) for f in detail.get("files", [])):
+                chosen = commit
+                break
+        message = chosen["commit"]["message"]
+        return {
+            "number": LATEST, "title": message.partition("\n")[0] or "No message", "body": message,
+            "user": {"login": (chosen.get("author") or {}).get("login") or chosen["commit"]["author"]["name"][:200]},
+            "html_url": chosen["html_url"], "updated_at": chosen["commit"]["committer"]["date"],
+            "head": {"ref": branch, "sha": chosen["sha"]},
+            "base": {"ref": branch, "sha": chosen["parents"][0]["sha"] if chosen["parents"] else "", "repo": {"full_name": name}},
+        }
+
     def merge_base(self, repo: str, base: str, head: str) -> str:
         body = self._api("GET", f"/repos/{repo}/compare/{base}...{head}", params={"per_page": 1}).json()
         return body["merge_base_commit"]["sha"]
 
     def file_at(self, repo: str, path: str, sha: str) -> str | None:
         try:
-            response = self._api(
-                "GET", f"/repos/{repo}/contents/{quote(path)}", params={"ref": sha},
-                headers={"Accept": "application/vnd.github.raw+json"},
-            )
+            if self.installation_id is None and get_settings().github_api_url == "https://api.github.com":
+                # Raw files do not use up the 60 requests an hour an anonymous client has.
+                response = self._send("GET", f"https://raw.githubusercontent.com/{repo}/{sha}/{quote(path)}")
+            else:
+                response = self._api(
+                    "GET", f"/repos/{repo}/contents/{quote(path)}", params={"ref": sha},
+                    headers={"Accept": "application/vnd.github.raw+json"},
+                )
         except GitHubError as exc:
             if exc.retryable:
                 raise
@@ -132,9 +158,11 @@ class GitHubClient:
                     break
         return files
 
-    def changed_files(self, repo: str, number: int, base_sha: str, head: dict[str, str]) -> list[ChangedFile]:
+    def changed_files(self, repo: str, number: int, base_sha: str, head_sha: str, head: dict[str, str]) -> list[ChangedFile]:
         out = []
-        for item in self._pages(f"/repos/{repo}/pulls/{number}/files"):
+        items = (self._pages(f"/repos/{repo}/commits/{head_sha}", key="files") if number == LATEST
+                 else self._pages(f"/repos/{repo}/pulls/{number}/files"))
+        for item in items:
             path, status = item["filename"], item["status"]
             previous = item.get("previous_filename")
             file = ChangedFile(
@@ -180,11 +208,13 @@ def installation_for_user(code: str, installation_id: int, transport: httpx.Base
 
     The installation id in the setup redirect is attacker-controlled, so it is never trusted alone.
     """
-    settings = get_settings()
+    settings, app = get_settings(), github_app()
+    if app is None:
+        return None
     with httpx.Client(timeout=15, transport=transport, headers={"Accept": "application/json"}) as http:
         try:
             token = http.post("https://github.com/login/oauth/access_token", data={
-                "client_id": settings.github_client_id, "client_secret": settings.github_client_secret, "code": code,
+                "client_id": app.client_id, "client_secret": app.client_secret, "code": code,
             }).raise_for_status().json().get("access_token")
             if not token:
                 return None
@@ -194,7 +224,7 @@ def installation_for_user(code: str, installation_id: int, transport: httpx.Base
                     headers={"Authorization": f"Bearer {token}"},
                 ).raise_for_status().json()
                 for item in body["installations"]:
-                    if item["id"] == installation_id and str(item["app_id"]) == settings.github_app_id:
+                    if item["id"] == installation_id and str(item["app_id"]) == app.app_id:
                         return item
                 if len(body["installations"]) < 100:
                     return None

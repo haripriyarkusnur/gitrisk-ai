@@ -7,7 +7,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from backend.app.core.db import get_db
-from backend.app.core.security import SESSION_COOKIE, unsign
+from backend.app.core.security import SESSION_COOKIE, password_mark, unsign
 from backend.app.models import Analysis, AuditEvent, PullRequest, Repository, RepositoryGrant, User
 
 Db = Annotated[Session, Depends(get_db)]
@@ -16,7 +16,7 @@ Db = Annotated[Session, Depends(get_db)]
 def current_user(db: Db, token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None) -> User:
     claims = unsign("session", token) if token else None
     user = db.get(User, claims["uid"]) if claims else None
-    if user is None:
+    if user is None or claims.get("pw") != password_mark(user.password_hash):
         raise HTTPException(401, "Sign in to continue")
     return user
 

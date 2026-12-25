@@ -25,7 +25,7 @@ from backend.tests import conftest  # noqa: F401  sets a temporary database and 
 API_PORT, GITHUB_PORT = 8011, 8012
 os.environ["GITHUB_API_URL"] = f"http://127.0.0.1:{GITHUB_PORT}"
 os.environ["PUBLIC_URL"] = "http://localhost:5174"
-os.environ["GITRISK_DEMO_PASSWORD"] = "browser-test-password"  # noqa: S105
+os.environ["GITRISK_DEMO_PASSWORD"] = os.environ["GITRISK_ADMIN_PASSWORD"] = "browser-test-password"  # noqa: S105
 
 import httpx  # noqa: E402
 import uvicorn  # noqa: E402
@@ -33,7 +33,7 @@ from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
-from backend.app.cli import DEMO_EMAIL, seed_demo  # noqa: E402
+from backend.app.cli import DEMO_EMAIL, create_admin, seed_demo  # noqa: E402
 from backend.app.core.config import ROOT  # noqa: E402
 from backend.app.core.db import new_session  # noqa: E402
 from backend.app.main import app  # noqa: E402
@@ -42,6 +42,7 @@ from backend.tests.fake_github import INSTALLATION, REPO, REPO_ID, FakeGitHub  #
 from demo.pull_requests import RETRY, base_tree  # noqa: E402
 
 github = FakeGitHub()
+github.public = True
 billing = base_tree()["services/billing_service.py"].replace(
     "    payment = process_payment(amount)\n", "    payment = process_payment(round(amount, 2))\n")
 
@@ -107,6 +108,7 @@ if __name__ == "__main__":
     config.set_main_option("script_location", str(ROOT / "infrastructure" / "migrations"))
     command.upgrade(config, "head")
     seed_demo()
+    create_admin("New Company", "new@gitrisk.local", "New Admin")
     with new_session() as db:
         org = db.scalar(select(User.org_id).where(User.email == DEMO_EMAIL))
         db.add(Installation(id=INSTALLATION, org_id=org, account="acme"))

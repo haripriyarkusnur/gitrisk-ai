@@ -18,10 +18,19 @@ from backend.app.api.deps import (
     repository_or_404,
     visible_repositories,
 )
+from backend.app.integrations.github import LATEST, GitHubError
 from backend.app.integrations.graph_store import graph_store
 from backend.app.models import Analysis, PullRequest, Repository, RepositoryGrant, User, now
-from backend.app.schemas.api import RepositoryIn
-from backend.app.services.pull_requests import new_analysis
+from backend.app.schemas.api import PullRequestLinkIn, RepositoryIn
+from backend.app.services.pull_requests import (
+    connected_repository,
+    fetch,
+    new_analysis,
+    parse_link,
+    public_repository,
+    record_event,
+    refresh_connected,
+)
 from backend.app.workers.queue import enqueue
 
 router = APIRouter(prefix="/api", tags=["analysis"])
@@ -39,7 +48,7 @@ def analysis_summary(a: Analysis | None, pr: PullRequest) -> dict | None:
     if a is None:
         return None
     return {
-        "id": a.id, "head_sha": a.head_sha, "run": a.run, "status": a.status, "is_current": a.head_sha == pr.head_sha,
+        "id": a.id, "head_sha": a.head_sha, "run": a.run, "status": a.status, "stage": a.stage, "is_current": a.head_sha == pr.head_sha,
         "risk_level": a.risk_level, "risk_score": a.risk_score, "scorer_version": a.scorer_version, "trigger": a.trigger,
         "triggered_by": a.triggered_by, "attempts": a.attempts, "error": a.error, "created_at": a.created_at,
         "completed_at": a.completed_at,
@@ -92,7 +101,7 @@ def repositories(user: CurrentUser, db: Db) -> list[dict]:
     if user.role == "admin":
         for g in db.scalars(select(RepositoryGrant).where(RepositoryGrant.repository_id.in_([r.id for r in rows]))):
             grants.setdefault(g.repository_id, []).append(g.user_id)
-    fields = ("id", "full_name", "active", "restricted", "is_demo", "critical_paths", "post_comment")
+    fields = ("id", "full_name", "active", "restricted", "is_demo", "critical_paths", "post_comment", "is_public_link")
     return [{**{f: getattr(r, f) for f in fields}, "granted_user_ids": grants.get(r.id, [])} for r in rows]
 
 
@@ -165,16 +174,72 @@ def pull_request(pull_request_id: int, user: CurrentUser, db: Db) -> dict:
     return {**pull_request_dict(pr, current), "body": pr.body, "history": [analysis_summary(a, pr) for a in history]}
 
 
+def _fetch(repo: str, number: int, installation_id: int | None) -> dict:
+    try:
+        return fetch(repo, number, installation_id)
+    except GitHubError as exc:
+        if exc.retryable:
+            minutes = max(1, round((exc.retry_after or 60) / 60))
+            raise HTTPException(503, f"GitHub is not answering or its hourly limit is used up. Try again in about {minutes} min.") from exc
+        raise HTTPException(
+            404, "GitHub did not show us anything at that address. The project is private, or the link has a typing mistake.") from exc
+
+
+@router.post("/pull-requests", status_code=202)
+def add_pull_request(body: PullRequestLinkIn, user: CurrentUser, db: Db) -> dict:
+    """Analyze a pasted pull request, or the latest code change of a pasted project. 
+
+    Public ones need no GitHub App, and nothing is posted to them.
+    """
+    link = parse_link(body.url)
+    if link is None:
+        raise HTTPException(422, "Paste the address of a GitHub project or pull request, such as https://github.com/owner/project")
+    repo, number = link
+    connected = connected_repository(db, user.org_id, repo)
+    if connected is not None:
+        repository_or_404(db, user, connected.id)
+    try:
+        data = _fetch(repo, number, connected.installation_id if connected else None)
+    except HTTPException as exc:
+        if connected is not None or exc.status_code != 404:
+            raise
+        refresh_connected(db, user.org_id)  # access may have been given on GitHub a moment ago
+        connected = connected_repository(db, user.org_id, repo)
+        if connected is None:
+            raise
+        repository_or_404(db, user, connected.id)
+        data = _fetch(repo, number, connected.installation_id)
+    repository = connected or public_repository(db, user.org_id, data["base"]["repo"]["full_name"])
+    repository_or_404(db, user, repository.id)
+    try:
+        pr, analysis = record_event(db, repository, {"pull_request": data}, "manual", user.email)
+        if analysis is not None:
+            audit(db, user.org_id, user.email, "analysis.requested", pull_request=number, repository=repository.full_name, trigger="link")
+        db.commit()
+    except IntegrityError as exc:
+        raise HTTPException(409, "Someone else just added this pull request") from exc
+    if analysis is not None:
+        enqueue(analysis.id)
+    return {"pull_request_id": pr.id, "status": "queued" if analysis else "already_analyzed"}
+
+
 @router.post("/pull-requests/{pull_request_id}/analyses", status_code=202)
 def reanalyze(pull_request_id: int, user: CurrentUser, db: Db) -> dict:
     pr = pull_request_or_404(db, user, pull_request_id)
-    if not pr.repository.active:
+    if not pr.repository.active and not pr.repository.is_public_link:
         raise HTTPException(409, "This repository is no longer connected to GitHub")
     busy = db.scalar(select(Analysis.id).where(
         Analysis.pull_request_id == pr.id, Analysis.head_sha == pr.head_sha,
         Analysis.status.in_(["queued", "running", "retrying"])))
     if busy:
         return {"analysis_id": busy, "status": "already_running"}
+    if pr.repository.is_public_link or pr.number == LATEST:  # no webhooks, so look for newer commits now
+        data = _fetch(pr.repository.full_name, pr.number, pr.repository.installation_id)
+        pr, analysis = record_event(db, pr.repository, {"pull_request": data}, "manual", user.email)
+        if analysis is not None:
+            db.commit()
+            enqueue(analysis.id)
+            return {"analysis_id": analysis.id, "status": "queued"}
     try:
         analysis = new_analysis(db, pr, "manual", user.email, rerun=True)
         audit(db, pr.org_id, user.email, "analysis.requested", pull_request=pr.number, sha=pr.head_sha, trigger="manual")

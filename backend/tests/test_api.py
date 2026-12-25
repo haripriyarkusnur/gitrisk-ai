@@ -1,10 +1,13 @@
+import base64
 import hashlib
 import hmac
 import json
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import httpx
+import jwt
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -14,17 +17,24 @@ from sqlalchemy import delete, func, select
 from backend.app.api import analysis as analysis_api
 from backend.app.api import auth, webhooks
 from backend.app.api import coverage as coverage_api
-from backend.app.core.config import ROOT, Settings, get_settings
+from backend.app.api import github as github_api
+from backend.app.core import security
+from backend.app.core.config import DEV_SECRET, ROOT, Settings
 from backend.app.core.db import new_session
 from backend.app.core.security import hash_password, sign
+from backend.app.integrations import github_app
 from backend.app.integrations.github import GitHubClient, installation_for_user
 from backend.app.main import app
-from backend.app.models import Analysis, Deployment, Installation, Organization, Repository, User, WebhookDelivery, now
+from backend.app.models import Analysis, Deployment, Installation, Organization, Repository, ServerSecret, User, WebhookDelivery, now
 from backend.app.services import analysis as pipeline
+from backend.app.services import pull_requests, risk
 from backend.app.services.incidents import add_incident
 from backend.app.services.publishing import clean
+from backend.app.services.repositories import upsert_repositories
 from backend.app.workers import queue
+from backend.tests.conftest import PUBLIC_KEY
 from backend.tests.fake_github import INSTALLATION, REPO, REPO_ID, FakeGitHub
+from ml import registry
 
 PASSWORD = "correct horse battery"
 HASH = hash_password(PASSWORD)
@@ -46,6 +56,7 @@ class World:
         with new_session() as db:
             db.execute(delete(Organization))
             db.execute(delete(WebhookDelivery))
+            db.execute(delete(ServerSecret))
             db.commit()
             acme, rival = Organization(name="Acme"), Organization(name="Rival")
             db.add_all([acme, rival])
@@ -65,6 +76,7 @@ class World:
         transport = httpx.MockTransport(self.github)
         monkeypatch.setattr(pipeline, "make_client", lambda pr: GitHubClient(pr.repository.installation_id, transport))
         auth._failures.clear()
+        auth._signups.clear()
 
     def work(self):
         """Run queued jobs, following retries immediately."""
@@ -299,7 +311,7 @@ def test_every_api_route_requires_a_session(world):
             continue
         for method in methods:
             url = path.replace("{", "").replace("}", "")
-            for name in ("pull_request_id", "analysis_id", "repository_id"):
+            for name in ("pull_request_id", "analysis_id", "repository_id", "user_id"):
                 url = url.replace(name, "1")
             response = client.request(method, url, json={})
             assert response.status_code in {401, 422}, (method, url)
@@ -400,7 +412,7 @@ def test_deployment_outcomes_feed_the_failure_rate(world):
     world.hook(world.github.event())
     world.work()
     assert world.analyses()[0].features["historical_failure_rate"] == 0.2
-    assert ops.get("/api/models").json()["drift"]["status"] == "insufficient_data"
+    assert ops.get("/api/models").json()["recorded"] == {"deployments": 5, "failures": 1}
     with new_session() as db:
         assert db.scalar(select(func.count()).select_from(Deployment)) == 5
 
@@ -430,7 +442,7 @@ def test_published_text_cannot_inject_markup():
 
 def test_production_refuses_the_development_secret():
     with pytest.raises(ValueError, match="SECRET_KEY"):
-        Settings(environment="production", secret_key=get_settings().secret_key)
+        Settings(environment="production", secret_key=DEV_SECRET)
 
 
 def test_observed_export_uses_only_features_known_before_release(world):
@@ -506,3 +518,383 @@ def test_coverage_paths_match_only_when_unambiguous():
     assert _lookup(files, "src/util.py") is None
     assert _lookup(files, "a/src/util.py") == [1, 2]
     assert _lookup(files, "src/pkg/core.py") == [3, 4]
+
+
+@pytest.mark.parametrize("url", ["postgres://u:p@h/db?sslmode=require", "postgresql://u:p@h/db?sslmode=require"])
+def test_hosted_database_addresses_select_the_installed_driver(url):
+    assert Settings(database_url=url).database_url == "postgresql+psycopg://u:p@h/db?sslmode=require"
+
+
+def test_forged_addresses_do_not_bypass_the_login_limit(world):
+    bad = {"email": "admin@acme.test", "password": "wrong"}
+    for _ in range(auth.ACCOUNT_LIMIT):
+        auth._failures["admin@acme.test"].append(auth.time.monotonic())
+    assert TestClient(app, client=("203.0.113.9", 1)).post("/api/auth/login", json=bad).status_code == 429
+
+
+def test_liveness_does_not_need_the_database(monkeypatch):
+    from backend.app import main
+
+    monkeypatch.setattr(main, "_internal", False)
+    assert TestClient(app).get("/livez").json() == {"status": "ok"}
+    assert TestClient(app).get("/metrics").status_code == 404
+
+
+def test_analysis_records_each_real_step(world):
+    from sqlalchemy import event
+
+    seen = []
+
+    def record(target, value, old, initiator):
+        seen.append(value)
+
+    event.listen(Analysis.stage, "set", record)
+    try:
+        world.hook(world.github.event())
+        world.work()
+    finally:
+        event.remove(Analysis.stage, "set", record)
+    assert seen == ["mapping", "scoring", "writing", "publishing"]
+    assert world.analyses()[0].stage == "publishing" and world.analyses()[0].report
+
+
+# --- Without a terminal: create a company, add members, paste a link --------------------------------
+
+
+SIGNUP = {"organization": " New Co ", "name": "Ada", "email": "Ada@New.test", "password": PASSWORD}
+
+
+def test_signup_creates_a_separate_company_and_its_admin_can_add_members(world):
+    ada = TestClient(app)
+    assert ada.get("/api/auth/options").json() == {"signup": True}
+    created = ada.post("/api/auth/signup", json=SIGNUP)
+    assert created.status_code == 201 and (created.json()["organization"], created.json()["role"]) == ("New Co", "admin")
+    assert ada.get("/api/me").json()["email"] == "ada@new.test"
+    assert ada.get("/api/repositories").json() == [] and len(ada.get("/api/users").json()) == 1
+    assert TestClient(app).post("/api/auth/signup", json={**SIGNUP, "email": "ADMIN@acme.test"}).status_code == 409
+    assert TestClient(app).post("/api/auth/signup", json={**SIGNUP, "email": "b@new.test", "password": "short"}).status_code == 422
+    assert TestClient(app).post("/api/auth/signup", json={**SIGNUP, "email": "b@new.test", "organization": "  "}).status_code == 422
+    member = {"name": "Bo", "email": "bo@new.test", "role": "developer", "password": PASSWORD}
+    assert ada.post("/api/users", json=member).status_code == 201
+    assert world.client("bo@new.test").get("/api/me").json()["organization"] == "New Co"
+
+
+@pytest.mark.parametrize(("setting", "users", "expected"), [(None, True, 403), (None, False, 201), (True, True, 201), (False, False, 403)])
+def test_signup_on_a_live_server(world, monkeypatch, setting, users, expected):
+    if not users:
+        with new_session() as db:
+            db.execute(delete(Organization))
+            db.commit()
+    live = Settings(_env_file=None, environment="production", secret_key="x" * 40, open_signup=setting)
+    monkeypatch.setattr(auth, "get_settings", lambda: live)
+    client = TestClient(app)
+    assert client.get("/api/auth/options").json() == {"signup": expected == 201}
+    response = client.post("/api/auth/signup", json=SIGNUP)
+    assert response.status_code == expected
+    if expected == 201:
+        assert "Secure" in response.headers["set-cookie"]
+
+
+def test_signup_attempts_are_limited(world):
+    taken = {**SIGNUP, "email": "admin@acme.test"}
+    codes = [TestClient(app).post("/api/auth/signup", json=taken).status_code for _ in range(auth.SIGNUP_LIMIT + 1)]
+    assert codes == [409] * auth.SIGNUP_LIMIT + [429]
+
+
+@pytest.fixture
+def by_link(world, monkeypatch):
+    """The other company, which has no GitHub App, pasting links to a public repository."""
+    world.github.public = True
+    transport = httpx.MockTransport(world.github)
+    monkeypatch.setattr(pull_requests, "GitHubClient", lambda installation: GitHubClient(installation, transport))
+    return world
+
+
+URL = f"https://github.com/{REPO}/pull/7"
+
+
+def test_a_pasted_link_is_analyzed_without_writing_to_github(by_link):
+    client = by_link.client("admin@rival.test")
+    added = client.post("/api/pull-requests", json={"url": f" {URL}/files?x=1 "}).json()
+    assert added["status"] == "queued"
+    by_link.work()
+    pr = client.get(f"/api/pull-requests/{added['pull_request_id']}").json()
+    assert pr["analysis"]["status"] == "completed" and pr["analysis"]["risk_level"]
+    report = client.get(f"/api/analyses/{pr['analysis']['id']}").json()
+    assert "process_payment" in {s["name"] for s in report["changes"]["symbols"]}
+    assert not by_link.github.checks and not by_link.github.comments
+    assert all(r.method == "GET" and "authorization" not in r.headers for r in by_link.github.requests)
+    assert client.post("/api/pull-requests", json={"url": URL}).json() == {**added, "status": "already_analyzed"}
+    assert by_link.client().get(f"/api/pull-requests/{pr['id']}").status_code == 404  # Acme cannot see it
+
+    by_link.github.push("c" * 40, {"services/payment_service.py": "def process_payment(amount):\n    return amount\n"})
+    by_link.github.minutes = 1
+    assert client.post(f"/api/pull-requests/{pr['id']}/analyses").json()["status"] == "queued"
+    by_link.work()
+    again = client.get(f"/api/pull-requests/{pr['id']}").json()
+    assert again["head_sha"] == "c" * 40 and again["analysis"]["status"] == "completed" and len(again["history"]) == 2
+
+
+def test_a_link_to_a_connected_repository_uses_the_connection(by_link):
+    admin = by_link.client()
+    assert admin.post("/api/pull-requests", json={"url": URL.upper().replace("/PULL/", "/pull/")}).json()["status"] == "queued"
+    by_link.work()
+    assert len(by_link.github.checks) == 1 and len(admin.get("/api/repositories").json()) == 1
+    admin.patch(f"/api/repositories/{by_link.repository}", json={"restricted": True})
+    assert by_link.client("developer@acme.test").post("/api/pull-requests", json={"url": URL}).status_code == 404
+
+
+def test_link_problems_are_explained(by_link):
+    client = by_link.client("admin@rival.test")
+    add = lambda url: client.post("/api/pull-requests", json={"url": url})  # noqa: E731
+    for bad in ("", "hello", f"https://evil.test/{REPO}/pull/7", f"https://github.com.evil.test/{REPO}/pull/7",
+                "https://github.com/acme/../pull/7", "https://github.com/acme", f"https://github.com/{REPO}/pull/0", f"https://github.com/{REPO}/tree/main", f"https://x@github.com/{REPO}/pull/7"):
+        assert add(bad).status_code == 422, bad
+    assert not by_link.github.requests
+    assert "private" in add(URL.replace("/7", "/8")).json()["detail"]
+    by_link.github.failures = [httpx.Response(403, headers={"x-ratelimit-remaining": "0", "retry-after": "600"})]
+    limited = add(URL)
+    assert limited.status_code == 503 and "10 min" in limited.json()["detail"]
+    assert client.get("/api/repositories").json() == []  # failures leave nothing behind
+
+
+def test_connecting_github_later_keeps_the_history_of_a_linked_repository(by_link):
+    client = by_link.client("admin@rival.test")
+    client.post("/api/pull-requests", json={"url": URL})
+    with new_session() as db:
+        installation = Installation(id=77, org_id=by_link.rival, account="rival")
+        db.add(installation)
+        db.flush()
+        upsert_repositories(db, installation, [{"id": 555, "full_name": REPO}])
+        db.commit()
+    [repository] = client.get("/api/repositories").json()
+    assert repository["active"] and not repository["is_public_link"]
+    assert client.get("/api/pull-requests").json()["total"] == 1
+
+
+def test_admin_edits_and_deletes_members(world):
+    admin, developer = world.client(), world.client("developer@acme.test")
+    ids = {u["email"].split("@")[0]: u["id"] for u in admin.get("/api/users").json()}
+    dev = f"/api/users/{ids['developer']}"
+    edited = admin.patch(dev, json={"name": " Dee ", "email": "DEE@acme.test", "role": "qa"}).json()
+    assert (edited["name"], edited["email"], edited["role"]) == ("Dee", "dee@acme.test", "qa")
+    assert developer.get("/api/me").json()["role"] == "qa"  # still signed in, with the new role
+    assert admin.patch(dev, json={"email": "devops@acme.test"}).status_code == 409
+    assert admin.patch(dev, json={"password": "short"}).status_code == 422
+    assert admin.patch(dev, json={"password": "a completely new one"}).status_code == 200
+    assert developer.get("/api/me").status_code == 401  # a new password ends old sessions
+    assert developer.post("/api/auth/login", json={"email": "dee@acme.test", "password": "a completely new one"}).status_code == 200
+
+    outsider, devops = world.client("admin@rival.test"), world.client("devops@acme.test")
+    for client, status in ((outsider, 404), (devops, 403)):
+        assert client.patch(dev, json={"name": "x"}).status_code == client.delete(dev).status_code == status
+    admin.patch(f"/api/repositories/{world.repository}", json={"restricted": True, "granted_user_ids": [ids["developer"]]})
+    assert admin.delete(dev).status_code == 204 and admin.delete(dev).status_code == 404
+    assert developer.get("/api/me").status_code == 401
+    assert admin.get("/api/repositories").json()[0]["granted_user_ids"] == []
+    log = admin.get("/api/audit").json()
+    assert log[0]["action"] == "user.deleted" and "a completely new one" not in json.dumps(log)
+
+
+def test_a_company_keeps_an_admin(world):
+    admin = world.client()
+    ids = {u["email"].split("@")[0]: u["id"] for u in admin.get("/api/users").json()}
+    me, devops = f"/api/users/{ids['admin']}", f"/api/users/{ids['devops']}"
+    assert admin.delete(me).status_code == 409 and admin.patch(me, json={"role": "qa"}).status_code == 409
+    assert admin.patch(me, json={"password": "my very own new one"}).status_code == 200
+    assert admin.get("/api/me").status_code == 200  # changing your own password keeps you signed in
+    assert admin.patch(devops, json={"role": "admin"}).status_code == 200
+    assert admin.patch(me, json={"role": "qa"}).status_code == 200 and admin.get("/api/users").status_code == 403
+
+
+def test_a_deleted_members_session_does_not_open_a_new_account_with_the_same_id(world):
+    old = world.client("admin@rival.test")
+    with new_session() as db:
+        user = db.scalar(select(User).where(User.email == "admin@rival.test"))
+        org, reused = user.org_id, user.id
+        db.delete(user)
+        db.commit()
+        db.add(User(id=reused, org_id=org, email="other@rival.test", name="Other", role="admin", password_hash=hash_password(PASSWORD)))
+        db.commit()
+    assert old.get("/api/me").status_code == 401
+
+
+def test_simulated_model_is_never_served(world, monkeypatch):
+    monkeypatch.setattr(risk, "get_settings", lambda: Settings(_env_file=None, risk_scorer="model"))
+    world.hook(world.github.event())
+    world.work()
+    [done] = world.analyses()
+    assert done.risk["kind"] == "heuristic" and done.risk["model"] is None
+    client = world.client()
+    page = client.get("/api/models").json()
+    assert (page["scorer"], page["active_version"], page["versions"], page["drift"]) == ("heuristic", None, [], None)
+    assert page["recorded"] == {"deployments": 0, "failures": 0} and len(page["rules"]) == 10
+    assert client.get("/api/settings").json()["risk_scorer"] == "heuristic"
+
+
+def test_a_model_trained_on_real_outcomes_is_served(world, monkeypatch):
+    real = registry.RiskModel(registry.REGISTRY / (registry.REGISTRY / "CURRENT").read_text(encoding="utf-8").strip())
+    real.metadata = {**real.metadata, "is_synthetic": False}
+    monkeypatch.setattr(registry, "current_model", lambda: real)
+    monkeypatch.setattr(risk, "get_settings", lambda: Settings(_env_file=None, risk_scorer="model"))
+    world.hook(world.github.event())
+    world.work()
+    assert world.analyses()[0].risk["kind"] == "model"
+    assert world.client().get("/api/models").json()["active_version"] == real.metadata["version"]
+
+
+@pytest.mark.parametrize("ending", ["", "/", ".git", "?tab=readme-ov-file"])
+def test_a_project_link_analyzes_its_newest_code_change(by_link, ending):
+    client = by_link.client("admin@rival.test")
+    added = client.post("/api/pull-requests", json={"url": f"https://github.com/{REPO}{ending}"}).json()
+    by_link.work()
+    found = client.get(f"/api/pull-requests/{added['pull_request_id']}").json()
+    assert (found["number"], found["title"], found["head_sha"], found["author"]) == (0, "Update shop", "a" * 40, "Ada")  # not the README
+    assert found["analysis"]["status"] == "completed"
+    report = client.get(f"/api/analyses/{found['analysis']['id']}").json()
+    assert "process_payment" in {s["name"] for s in report["changes"]["symbols"]} and report["impact"]["impacted"]
+    by_link.github.push("c" * 40, {"services/payment_service.py": "def process_payment(amount):\n    return amount\n"})
+    client.post(f"/api/pull-requests/{found['id']}/analyses")
+    by_link.work()
+    assert client.get(f"/api/pull-requests/{found['id']}").json()["head_sha"] == "c" * 40
+
+
+def test_a_projects_first_commit_can_be_analyzed(by_link):
+    by_link.github.parents = False
+    client = by_link.client("admin@rival.test")
+    added = client.post("/api/pull-requests", json={"url": f"https://github.com/{REPO}"}).json()
+    by_link.work()
+    found = client.get(f"/api/pull-requests/{added['pull_request_id']}").json()
+    assert found["analysis"]["status"] == "completed", found["analysis"]["error"]
+
+
+def test_the_latest_commit_of_a_connected_project_is_not_posted_to_github(by_link):
+    client = by_link.client()
+    added = client.post("/api/pull-requests", json={"url": f"https://github.com/{REPO}"}).json()
+    by_link.work()
+    assert client.get(f"/api/pull-requests/{added['pull_request_id']}").json()["analysis"]["status"] == "completed"
+    assert not by_link.github.checks and not by_link.github.comments
+
+
+def test_a_private_project_works_as_soon_as_access_is_given_on_github(by_link):
+    """Without webhooks the server only learns about new access by asking."""
+    by_link.github.public = False
+    with new_session() as db:
+        db.execute(delete(Repository))
+        db.commit()
+    hidden = lambda request: httpx.Response(404) if "authorization" not in request.headers else by_link.github(request)  # noqa: E731
+    pull_requests.GitHubClient = lambda installation: GitHubClient(installation, httpx.MockTransport(hidden))  # undone by the fixture
+    client, body = by_link.client(), {"url": f"https://github.com/{REPO}"}
+    refused = client.post("/api/pull-requests", json=body)
+    assert refused.status_code == 404 and "private" in refused.json()["detail"]
+    by_link.github.allowed = [{"id": REPO_ID, "full_name": REPO}]
+    assert by_link.client("admin@rival.test").post("/api/pull-requests", json=body).status_code == 404  # not their connection
+    assert client.post("/api/pull-requests", json=body).json()["status"] == "queued"
+    by_link.work()
+    assert client.get("/api/pull-requests").json()["items"][0]["analysis"]["status"] == "completed"
+
+
+# --- GitHub App entered in the dashboard -----------------------------------------------------------
+
+
+KEY = os.environ["GITHUB_PRIVATE_KEY"]
+CREATED = {"id": 42, "slug": "gitrisk-acme", "client_id": "cid", "client_secret": "new-client-secret", "pem": KEY, "webhook_secret": "new-hook-secret"}
+
+
+@pytest.fixture
+def unlinked(world, monkeypatch):
+    """A server without GitHub details, and a GitHub that knows one App."""
+    world.environment = "development"
+
+    def settings():
+        return Settings(_env_file=None, environment=world.environment, secret_key="s" * 40, public_url="https://app.example",
+                        github_app_id="", github_private_key="", github_app_slug="", github_client_id="", github_client_secret="",
+                        github_webhook_secret="")
+
+    def respond(request):
+        if request.url.path == "/app-manifests/good/conversions":
+            return httpx.Response(201, json=CREATED)
+        if request.url.path == "/app":
+            claims = jwt.decode(request.headers["authorization"].split()[1], PUBLIC_KEY, ["RS256"])
+            return httpx.Response(200, json=CREATED) if claims["iss"] == "42" else httpx.Response(401)
+        if request.url.path == "/applications/cid/token":
+            right = "Basic " + base64.b64encode(b"cid:new-client-secret").decode()
+            return httpx.Response(404 if request.headers["authorization"] == right else 401)
+        return httpx.Response(404)
+
+    for module in (github_app, github_api):
+        monkeypatch.setattr(module, "get_settings", settings)
+    real = github_app._http
+    monkeypatch.setattr(github_app, "_http", lambda _: real(httpx.MockTransport(respond)))
+    return world
+
+
+def test_owner_creates_the_github_app_from_the_dashboard(unlinked):
+    client = unlinked.client()
+    assert client.get("/api/settings").json()["github_configured"] is False
+    form = client.post("/api/github/app/manifest").json()
+    sent = json.loads(form["manifest"])
+    assert sent["redirect_url"] == "https://app.example/api/github/app/created" and sent["hook_attributes"]["active"]
+    assert sent["default_permissions"]["contents"] == "read" and len(sent["name"]) <= 34
+    state = form["action"].split("state=")[1]
+
+    def back(who, **params):
+        return who.get("/api/github/app/created", params=params, follow_redirects=False).headers["location"]
+
+    assert "error=" in back(client, code="good", state="forged") and "error=" in back(client, code="bad", state=state)
+    assert "error=" in back(unlinked.client("admin@rival.test"), code="good", state=state)  # someone else's setup
+    assert github_app.github_app() is None
+    assert back(client, code="good", state=state).endswith("/settings?app=ready")
+    settings = client.get("/api/settings")
+    assert settings.json()["github_configured"] and settings.json()["github_app"]["slug"] == "gitrisk-acme"
+    assert "gitrisk-acme/installations/new" in client.get("/api/github/install", follow_redirects=False).headers["location"]
+    everything = settings.text + client.get("/api/audit").text
+    with new_session() as db:
+        everything += db.get(ServerSecret, "github_app").encrypted
+    assert "new-client-secret" not in everything and "PRIVATE KEY" not in everything
+
+    event = unlinked.github.event()
+    assert unlinked.hook(event, secret="hook-secret").status_code == 401
+    assert unlinked.hook(event, secret="new-hook-secret").json()["status"] == "queued"
+    unlinked.work()  # reads the repository with a token made from the saved key
+    assert unlinked.analyses()[0].status == "completed"
+    assert client.delete("/api/github/app").status_code == 204
+    assert client.get("/api/settings").json()["github_configured"] is False
+
+
+def test_typed_github_details_are_checked_before_saving(unlinked):
+    client = unlinked.client()
+    good = {"app_id": " 42 ", "client_secret": "new-client-secret", "private_key": KEY}
+    for change, problem in (({"app_id": "43"}, "do not belong together"), ({"client_secret": "wrong-secret"}, "client secret is not correct"),
+                            ({"private_key": "x" * 200}, "not a GitHub private key")):
+        refused = client.put("/api/github/app", json={**good, **change})
+        assert refused.status_code == 422 and problem in refused.json()["detail"]
+    assert github_app.github_app() is None
+    assert client.put("/api/github/app", json=good).status_code == 204
+    saved = github_app.github_app()
+    assert saved.complete and (saved.slug, saved.client_id) == ("gitrisk-acme", "cid")
+
+
+def test_only_the_servers_owner_changes_the_github_details(unlinked):
+    unlinked.environment = "production"
+    owner, other, developer = unlinked.client(), unlinked.client("admin@rival.test"), unlinked.client("developer@acme.test")
+    assert owner.post("/api/github/app/manifest").status_code == 200
+    for client in (other, developer):
+        assert client.post("/api/github/app/manifest").status_code == client.delete("/api/github/app").status_code == 403
+        assert client.get("/api/settings").json()["github_app"]["can_manage"] is False
+
+
+def test_details_from_the_environment_cannot_be_changed_in_the_dashboard(world):
+    assert world.client().post("/api/github/app/manifest").status_code == 409
+
+
+def test_local_servers_do_not_ask_github_for_notifications(monkeypatch):
+    sent = github_app.manifest("Ünïcode & Co, a very long company name", "http://localhost:5173")
+    assert sent["hook_attributes"]["active"] is False and "default_events" not in sent and len(sent["name"]) <= 34
+
+
+def test_saved_secrets_need_the_same_secret_key(monkeypatch):
+    token = security.encrypt("x")
+    assert security.decrypt(token) == "x"
+    monkeypatch.setattr(security, "get_settings", lambda: Settings(_env_file=None, secret_key="other" * 10))
+    assert security.decrypt(token) is None

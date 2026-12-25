@@ -9,12 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, select
 
 from backend.app.api.deps import Admin, CurrentUser, Db, audit, repository_or_404, require, visible_repositories
-from backend.app.core.config import get_settings
 from backend.app.models import Analysis, AuditEvent, Deployment, Incident, PullRequest, User, now
 from backend.app.schemas.api import DeploymentIn, IncidentIn
 from backend.app.services.incidents import add_incident, incident_dict, similar_incidents
+from backend.app.services.risk import active_scorer, is_regression
 from ml.drift import drift
-from ml.registry import all_metadata, current_model
+from ml.heuristic import RULES
+from ml.registry import all_metadata, serving_model
 
 router = APIRouter(prefix="/api", tags=["records"])
 Recorder = Annotated[User, Depends(require("admin", "devops", "tech_lead"))]
@@ -86,15 +87,19 @@ def create_deployment(body: DeploymentIn, user: Recorder, db: Db) -> dict:
 
 @router.get("/models")
 def models(user: CurrentUser, db: Db) -> dict:
-    active = current_model()
+    """Only models trained on real outcomes are listed. Until there is one, the page explains the fixed rules."""
+    active = serving_model()
     rows = db.scalars(select(Analysis.features).where(
         Analysis.org_id == user.org_id, Analysis.features.is_not(None), Analysis.created_at >= now() - timedelta(days=30),
-    ).order_by(Analysis.id.desc()).limit(2000)).all()
+    ).order_by(Analysis.id.desc()).limit(2000)).all() if active else []
+    real = db.scalars(select(Deployment).where(Deployment.org_id == user.org_id, Deployment.is_synthetic.is_(False))).all()
     return {
-        "scorer": get_settings().risk_scorer,
+        "scorer": active_scorer(),
         "active_version": active.metadata["version"] if active else None,
         "drift": drift(active.metadata, rows) if active else None,
-        "versions": all_metadata(),
+        "versions": [m for m in all_metadata() if not m["is_synthetic"]],
+        "rules": [{"label": label, "weight": weight} for weight, _, label in RULES.values()],
+        "recorded": {"deployments": len(real), "failures": sum(is_regression(d) for d in real)},
     }
 
 

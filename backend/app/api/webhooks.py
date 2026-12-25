@@ -9,10 +9,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import audit
-from backend.app.core.config import get_settings
 from backend.app.core.db import new_session
 from backend.app.core.logging import log
 from backend.app.core.security import valid_webhook_signature
+from backend.app.integrations.github_app import webhook_secret
 from backend.app.models import Installation, Repository, WebhookDelivery
 from backend.app.services.pull_requests import record_event
 from backend.app.services.repositories import upsert_repositories
@@ -27,8 +27,8 @@ MAX_BODY = 25 * 1024 * 1024  # GitHub's own limit
 async def github_webhook(request: Request) -> dict:
     if int(request.headers.get("content-length") or 0) > MAX_BODY:
         raise HTTPException(413, "Payload too large")
-    body = await request.body()
-    if not valid_webhook_signature(body, request.headers.get("x-hub-signature-256"), get_settings().github_webhook_secret):
+    body, secret = await request.body(), await run_in_threadpool(webhook_secret)
+    if not valid_webhook_signature(body, request.headers.get("x-hub-signature-256"), secret):
         raise HTTPException(401, "Invalid signature")
     delivery, event = request.headers.get("x-github-delivery"), request.headers.get("x-github-event")
     if not delivery or not event:

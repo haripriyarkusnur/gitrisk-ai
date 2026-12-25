@@ -1,4 +1,4 @@
-"""Hand jobs to Celery, or to a thread pool when TASK_BACKEND=inline (development only)."""
+"""Hand jobs to Celery, or to a thread pool when TASK_BACKEND=inline (development and single-server hosting)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from backend.app.core.db import new_session
 from backend.app.core.logging import log
 from backend.app.models import Analysis, now
 
-_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="analysis")
+_pool = ThreadPoolExecutor(max_workers=get_settings().inline_workers, thread_name_prefix="analysis")
 
 
 def enqueue(analysis_id: int) -> None:

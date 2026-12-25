@@ -11,7 +11,7 @@ const day = (d: string) => new Date(`${d}T12:00`).toLocaleDateString(undefined, 
 /** Pull requests per day, stacked by risk level. */
 export function TrendChart({ trend }: { trend: Overview["trend"] }) {
   const [hover, setHover] = useState<number | null>(null);
-  const width = 720, height = 180, left = 28, bottom = 22, top = 8;
+  const width = 720, height = 200, left = 28, bottom = 36, top = 14;
   const totals = trend.map((t) => t.LOW + t.MEDIUM + t.HIGH);
   const step = Math.max(1, Math.ceil(Math.max(...totals) / 4));
   const max = step * 4;
@@ -19,7 +19,7 @@ export function TrendChart({ trend }: { trend: Overview["trend"] }) {
   const y = (v: number) => top + (height - top - bottom) * (1 - v / max);
   const point = hover === null ? null : trend[hover];
   return (
-    <figure>
+    <figure className="chart">
       <div className="mb-2 flex flex-wrap gap-4 text-muted">
         {LEVELS.map((l) => (
           <span key={l.key} className="flex items-center gap-1.5"><i className="size-2.5 rounded-sm" style={{ background: l.color }} />{l.label}</span>
@@ -32,7 +32,7 @@ export function TrendChart({ trend }: { trend: Overview["trend"] }) {
         {[0, 1, 2, 3, 4].map((i) => (
           <g key={i}>
             <line x1={left} x2={width} y1={y(i * step)} y2={y(i * step)} stroke="var(--line)" />
-            <text x={left - 6} y={y(i * step) + 4} textAnchor="end" fontSize="11" fill="var(--muted)">{i * step}</text>
+            <text x={left - 6} y={y(i * step) + 4} textAnchor="end" className="chart-label" fontSize="11" fill="var(--muted)">{i * step}</text>
           </g>
         ))}
         {trend.map((t, i) => {
@@ -48,7 +48,7 @@ export function TrendChart({ trend }: { trend: Overview["trend"] }) {
                 return h > 0 && <rect key={l.key} x={x} y={y(base)} width={bar} height={Math.max(h - 2, 1)} rx={2} fill={l.color} />;
               })}
               {i % Math.ceil(trend.length / 7) === 0 && (
-                <text x={left + i * slot + slot / 2} y={height - 5} textAnchor="middle" fontSize="11" fill="var(--muted)">{day(t.date)}</text>
+                <text x={left + i * slot + slot / 2} y={height - 5} textAnchor="middle" className="chart-label" fontSize="11" fill="var(--muted)">{day(t.date)}</text>
               )}
             </g>
           );
@@ -56,7 +56,7 @@ export function TrendChart({ trend }: { trend: Overview["trend"] }) {
       </svg>
       <details className="mt-2 text-muted">
         <summary className="cursor-pointer">Show as a table</summary>
-        <table className="table mt-2 text-ink">
+        <table className="table mt-3 text-ink">
           <thead><tr><th>Day</th>{LEVELS.map((l) => <th key={l.key}>{l.label}</th>)}</tr></thead>
           <tbody>
             {trend.filter((_, i) => totals[i] > 0).map((t) => (
@@ -109,15 +109,15 @@ export function ReliabilityChart({ bins }: { bins: NonNullable<TestMetrics["reli
 export function Bars({ rows, signed }: { rows: { label: string; value: number; detail?: string }[]; signed?: boolean }) {
   const max = Math.max(...rows.map((r) => Math.abs(r.value)), 1e-9);
   return (
-    <ul className="space-y-2">
+    <ul className="space-y-3">
       {rows.map((r) => (
         <li key={r.label}>
           <div className="flex justify-between gap-3">
             <span>{r.label}{r.detail && <span className="text-muted"> ({r.detail})</span>}</span>
             <span className="tabular-nums text-muted">{signed && r.value > 0 ? "+" : ""}{r.value.toFixed(2)}</span>
           </div>
-          <div className="mt-1 h-1.5 rounded bg-line">
-            <div className="h-full rounded" style={{ width: `${(Math.abs(r.value) / max) * 100}%`, background: r.value < 0 ? "var(--muted)" : "var(--series)" }} />
+          <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-line">
+            <div className="h-full rounded-full" style={{ width: `${(Math.abs(r.value) / max) * 100}%`, background: r.value < 0 ? "var(--muted)" : "var(--series)" }} />
           </div>
         </li>
       ))}

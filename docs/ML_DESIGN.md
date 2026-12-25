@@ -1,6 +1,6 @@
 # Machine learning design
 
-**Status: the registered model was trained on simulated outcomes. Its metrics show that the pipeline works. They say nothing about accuracy on real deployments.**
+**Status: the registered model was trained on simulated outcomes. Its metrics show that the pipeline works. They say nothing about accuracy on real deployments. The application therefore ignores it and serves only models trained on observed outcomes.**
 
 ## Target
 

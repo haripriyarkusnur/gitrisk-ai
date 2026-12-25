@@ -13,6 +13,7 @@ COPY ai_engine ai_engine
 COPY ml ml
 COPY demo demo
 COPY infrastructure/migrations infrastructure/migrations
+COPY infrastructure/docker/start.sh infrastructure/docker/start.sh
 RUN useradd --system --uid 10001 app
 USER app
 EXPOSE 8000

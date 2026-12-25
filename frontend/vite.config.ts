@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 const backend = process.env.BACKEND_URL ?? "http://127.0.0.1:8000";
 
 export default defineConfig({
+  build: { assetsInlineLimit: 0 }, // the content security policy only allows fonts served as files
   plugins: [react(), tailwindcss()],
   server: { proxy: { "/api": backend, "/webhooks": backend } },
 });

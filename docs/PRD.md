@@ -7,14 +7,14 @@ Tracks the client's requirements (version 1.0) against the code. "Tested" means 
 | FR-001 GitHub integration | Built, tested against a fake GitHub | Not yet installed on a real organization. Reading real public pull requests works. |
 | FR-002 Change intelligence | Built, tested | Python and TypeScript |
 | FR-003 Dependency graph | Built, tested on Neo4j and SQL | One repository at a time |
-| FR-004 ML risk | Built, tested | Simulated outcomes only, so rules set the headline risk |
+| FR-004 ML risk | Built, tested | Pipeline tested on simulated outcomes. The application serves only a model trained on real ones, so rules set the risk for now |
 | FR-005 Incident intelligence | Built, tested on pgvector | Default search matches words, not meaning |
 | FR-006 AI investigation | Built, tested with a fake LLM | Not yet run against a live provider |
 | FR-007 Dashboard | Built, tested in a browser | |
 | Test coverage input | Built, tested | CI uploads LCOV reports |
 | Docker, CI | Written | Not yet run |
-| Cloud deployment | Documented | Needs a GCP project |
-| Demo video | Recorded: [demo.webm](demo.webm) | Uses simulated data and a simulated GitHub |
+| Cloud deployment | Prepared, not deployed | [HOSTING.md](HOSTING.md) covers Netlify, Render and Neon. This replaces Cloud Run and needs CTO approval |
+| Demo video | Script ready (`npm run video`), recording not included yet | Uses simulated data and a simulated GitHub |
 
 ## Acceptance scenarios (PRD section 9)
 

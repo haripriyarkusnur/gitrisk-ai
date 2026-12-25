@@ -106,7 +106,7 @@ def _collect_change(state: State) -> dict:
         items.append((f"Changed module-level code in {m['file']}, line(s) {spans}", "observed"))
     if not items:
         files = state["changes"]["files"]
-        items.append((f"No code definition changed. Files in the pull request: {', '.join(f['path'] for f in files[:10])}",
+        items.append((f"No code definition changed. Changed files: {', '.join(f['path'] for f in files[:10])}",
                       "observed"))
     return _facts(state, "change", items)
 
@@ -179,7 +179,7 @@ def _recommend_tests(state: State) -> dict:
     for file in changed_tests[:5]:
         tests.append(TestRecommendation(
             title=f"Run {file}", kind="run_existing", target=file, provenance="observed",
-            reason="This pull request changes tests in this file.",
+            reason="The change edits tests in this file.",
         ))
     for target in state["impact"]["untested"]:
         file, name = target.split("::", 1)
@@ -270,10 +270,10 @@ def _template(state: State) -> Draft:
 
     if names:
         shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
-        summary = f"This pull request changes {shown}. "
+        summary = f"This change edits {shown}. "
         summary += f"{len(components)} other component(s) depend on it." if components else "No other component is known to depend on it."
     else:
-        summary = "This pull request changes no analyzed code definition."
+        summary = "This change edits no analyzed code definition."
     findings = []
     for broken in impact["broken_callers"][:3]:
         cited = next(e["id"] for e in by_kind["dependency"] if broken["caller"] in e["text"])

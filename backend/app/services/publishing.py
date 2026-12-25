@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
 from backend.app.core.logging import log
-from backend.app.integrations.github import GitHubClient, GitHubError
+from backend.app.integrations.github import LATEST, GitHubClient, GitHubError
 from backend.app.models import Analysis, now
 
 
@@ -17,8 +17,13 @@ def report_url(analysis: Analysis) -> str:
     return f"{get_settings().public_url}/pull-requests/{analysis.pull_request_id}?analysis={analysis.id}"
 
 
+def _is_private(client: GitHubClient | None, analysis: Analysis) -> bool:
+    """Results that stay in the dashboard: demo data, public code added by link, and a project's latest commit."""
+    return client is None or client.installation_id is None or analysis.pull_request.number == LATEST
+
+
 def start(db: Session, client: GitHubClient | None, analysis: Analysis) -> None:
-    if client is None or analysis.check_run_id is not None:
+    if _is_private(client, analysis) or analysis.check_run_id is not None:
         return
     repo = analysis.pull_request.repository.full_name
     analysis.check_run_id = client.create_check(repo, analysis.head_sha, report_url(analysis))
@@ -26,7 +31,7 @@ def start(db: Session, client: GitHubClient | None, analysis: Analysis) -> None:
 
 
 def finish(db: Session, client: GitHubClient | None, analysis: Analysis) -> None:
-    if client is None:
+    if _is_private(client, analysis):
         return
     pr, text = analysis.pull_request, render(analysis)
     title = f"{analysis.risk_level.title()} risk"
